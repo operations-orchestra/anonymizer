@@ -52,3 +52,20 @@ def test_every_form_is_a_variant_of_that_person():
     for v in person_variants(LI_HUA, NO_WORDS):
         assert isinstance(v, Variant)
         assert v.person_id == 1
+
+
+# --- box 1b: initial plus family name, given name plus initial ------------------------------
+
+def test_initial_plus_family_name():
+    f = forms(LI_HUA)
+    assert {"l yu", "l. yu", "lh yu", "l.h. yu", "l. h. yu", "l h yu"} <= f
+
+
+def test_given_name_plus_initial():
+    f = forms(LI_HUA)
+    assert {"li hua y", "li hua y.", "lihua y", "lihua y."} <= f
+
+
+def test_initials_follow_the_folded_name():
+    f = forms(Person(id=2, familyname="Ångström", givenname="Émile"))
+    assert {"e angstrom", "e. angstrom", "emile a."} <= f

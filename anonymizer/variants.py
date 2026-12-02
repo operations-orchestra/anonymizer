@@ -36,6 +36,25 @@ def _given_forms(given: str) -> set[str]:
     return out
 
 
+def _initial_forms(letters: list[str]) -> set[str]:
+    """One or more initials as they are written: L, L. ; LH, L.H., L. H., L H."""
+    if len(letters) == 1:
+        return {letters[0], letters[0] + "."}
+    return {"".join(letters), "".join(c + "." for c in letters),
+            " ".join(c + "." for c in letters), " ".join(letters)}
+
+
+def _given_initials(given: str) -> set[str]:
+    """Initials of the first given name, and of all given names when there are several."""
+    out: set[str] = set()
+    for form in variant_forms(given):
+        letters = [w[0] for w in form.split(" ") if w]
+        out |= _initial_forms(letters[:1])
+        if len(letters) > 1:
+            out |= _initial_forms(letters)
+    return out
+
+
 def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]:
     found: set[tuple[str, str]] = set()
 
@@ -49,6 +68,11 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
             add(f"{g} {f}")
             add(f"{f} {g}")
             add(f"{f}, {g}")
+            add(f"{g} {f[0]}")
+            add(f"{g} {f[0]}.")
+    for i in _given_initials(person.givenname):
+        for f in families:
+            add(f"{i} {f}")
     return frozenset(Variant(form, kind, person.id) for form, kind in found)
 
 
