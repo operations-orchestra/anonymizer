@@ -159,3 +159,61 @@ def test_without_the_word_list_the_same_hit_is_replaced(directory):
     m = match("Peter checked the cooling.", variants([directory.get(PIETER)], NO_WORDS), NO_WORDS)
     assert [(s.text, s.reason) for s in m.replaced] == [("Peter", "fuzzy")]
     assert m.hints == ()
+
+
+# --- box 5: an exact single-token common word (Q15): the position rule ----------------------
+
+WILL = Person(id=7, familyname="Turner", givenname="Will", nicknames=("Al",))
+WILL_WORDS = frozenset({"will", "al"})
+
+
+def will(text):
+    return match(text, variants([WILL], WILL_WORDS), WILL_WORDS)
+
+
+def test_a_common_word_capitalised_mid_sentence_is_replaced():
+    m = will("Asked Will to reset the crate.")
+    assert [(s.text, s.reason) for s in m.replaced] == [("Will", "exact")]
+    assert m.hints == ()
+
+
+@pytest.mark.parametrize("text", [
+    "Will reset the crate.",                 # start of the text
+    "The fan tripped. Will reset it.",       # start of a sentence
+    "Is it on? Will check.",
+    "Note: Will reset it.",
+    "Fans off.\nWill reset them",            # start of a line
+    "Actions:\n  - Will reset the crate",    # a bullet
+    'Fans off. "Will reset them"',          # an opening quote at a sentence start
+])
+def test_a_common_word_at_a_sentence_or_line_start_is_a_hint(text):
+    m = will(text)
+    assert m.replaced == ()
+    assert [(s.text, s.reason, s.person_ids) for s in m.hints] == [("Will", "common-word", (7,))]
+
+
+def test_an_opening_bracket_mid_sentence_is_not_a_sentence_start():
+    assert [s.text for s in will("Done (Will reset it).").replaced] == ["Will"]
+
+
+def test_a_common_word_in_all_caps_is_a_hint():
+    m = will("ASKED WILL TO RESET IT")
+    assert m.replaced == ()
+    assert [(s.text, s.reason) for s in m.hints] == [("WILL", "common-word")]
+
+
+def test_a_common_word_in_lower_case_mid_sentence_is_an_ordinary_word():
+    m = will("The crate will trip again.")
+    assert m.replaced == () and m.hints == ()
+
+
+def test_the_full_name_is_not_a_single_token():
+    m = will("The fan tripped. Will Turner reset it.")
+    assert [(s.text, s.reason) for s in m.replaced] == [("Will Turner", "exact")]
+    assert m.hints == ()
+
+
+def test_the_rule_applies_to_short_names_too():
+    assert [s.text for s in will("Called Al about it.").replaced] == ["Al"]
+    m = will("Al called.")
+    assert m.replaced == () and [(s.text, s.reason) for s in m.hints] == [("Al", "common-word")]

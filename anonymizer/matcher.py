@@ -20,6 +20,11 @@ span that is an exact match for anyone is never reported as fuzzy. A fuzzy hit i
 for Pass 2 (``ambiguous-word``) when the token, or the name it is close to, is a common or
 jargon word: "Peter" near Pieter, "Bakers" near Baker.
 
+An exact single-token match that is a common or jargon word ("Mark the run bad") follows the
+position rule (Q15): replaced when capitalised mid-sentence ("Called Mark"); a hint
+(``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and
+nothing at all in lower case mid-sentence, where it is the ordinary word.
+
 Hints never cover a replaced span: a hint within one is dropped.
 """
 from __future__ import annotations
@@ -131,6 +136,12 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         found.setdefault((*norm.to_original(i, j), "exact"), []).extend(vs)
     for a, b, vs in _short(text, [v for v in variants if v.short]):
         found.setdefault((a, b, "short"), []).extend(vs)
+    for (a, b, reason), vs in list(found.items()):
+        if any(v.common_word and " " not in v.form for v in vs):
+            del found[a, b, reason]
+            position = _position(text, a, b)
+            if position:
+                found.setdefault((a, b, reason if position == "replace" else "common-word"), []).extend(vs)
     for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
         a, b = norm.to_original(i, j)
         if (a, b, "exact") in found or (a, b, "short") in found:
@@ -146,7 +157,22 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     return Matches(_sorted(replaced), _sorted(hints))
 
 
-_HINTS = frozenset({"ambiguous-word"})
+_HINTS = frozenset({"ambiguous-word", "common-word"})
+_SENTENCE_END = frozenset(".!?:\n\r")
+_OPENERS = frozenset(" \t\"'“‘«([{-*•#>")
+
+
+def _position(text: str, start: int, end: int) -> str | None:
+    """Q15 for a common word at ``text[start:end]``: "replace", "hint", or None (an ordinary word)."""
+    word = text[start:end]
+    if len(word) > 1 and word.isupper():
+        return "hint"
+    i = start - 1
+    while i >= 0 and text[i] in _OPENERS:
+        i -= 1
+    if i < 0 or text[i] in _SENTENCE_END:
+        return "hint"
+    return "replace" if word[:1].isupper() else None
 
 
 def _sorted(spans: list[Span]) -> tuple[Span, ...]:
