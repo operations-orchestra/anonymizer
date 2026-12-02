@@ -7,7 +7,8 @@ import inspect
 
 import pytest
 
-from anonymizer.model import EndpointRefused, SpanModel, StubModel, check_endpoint
+import anonymizer
+from anonymizer.model import EndpointRefused, Pass2Unavailable, SpanModel, StubModel, check_endpoint, run_pass2
 from anonymizer.types import Pass1Result, Span
 
 TEXT = "Called [HCAL DOC] about HBP02; Mark said fine."
@@ -125,3 +126,72 @@ def test_the_refusal_names_the_host_but_not_the_path():
     with pytest.raises(EndpointRefused, match="api.anthropic.com") as e:
         check_endpoint("https://api.anthropic.com/v1/messages?key=secret")
     assert "secret" not in str(e.value)
+
+
+# --- box 4: a failing or timed-out Pass 2 holds the record back (Q16) ---
+
+class Fails:
+    def __init__(self, error):
+        self.error = error
+
+    def find(self, text, hints):
+        raise self.error
+
+
+class Returns:
+    def __init__(self, spans):
+        self.spans = spans
+
+    def find(self, text, hints):
+        return self.spans
+
+
+def test_the_stub_gives_no_spans():
+    assert run_pass2(StubModel(), RESULT) == ()
+
+
+def test_model_spans_are_returned_as_a_tuple():
+    assert run_pass2(FindsMark(), RESULT) == (Span(31, 35, "Mark", "name", "model"),)
+
+
+def test_the_model_gets_the_rewritten_text_and_the_hints():
+    seen = []
+
+    class Spy:
+        def find(self, text, hints):
+            seen.append((text, tuple(hints)))
+            return []
+
+    run_pass2(Spy(), RESULT)
+    assert seen == [(RESULT.text, RESULT.hints)]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("boom"), TimeoutError("no answer in 30 s"),
+                                   ConnectionError("refused"), ValueError("bad JSON")])
+def test_a_failing_model_raises_pass2_unavailable(error):
+    with pytest.raises(Pass2Unavailable) as e:
+        run_pass2(Fails(error), RESULT)
+    assert e.value.__cause__ is error
+
+
+@pytest.mark.parametrize("output", [
+    None,
+    "Mark",
+    [("Mark", 31, 35)],
+    [Span(0, 4, "Mark", "name", "model")],          # does not fit the text it read
+    [Span(31, 35, "Mark", "name", "model"), None],
+])
+def test_output_that_breaks_the_contract_raises_pass2_unavailable(output):
+    with pytest.raises(Pass2Unavailable):
+        run_pass2(Returns(output), RESULT)
+
+
+def test_the_error_does_not_carry_the_text_or_the_model_message():
+    with pytest.raises(Pass2Unavailable) as e:
+        run_pass2(Fails(RuntimeError(f"could not parse {TEXT}")), RESULT)
+    assert "Mark" not in str(e.value) and "HBP02" not in str(e.value)
+    assert "RuntimeError" in str(e.value)
+
+
+def test_pass2_unavailable_is_exported_by_the_package():
+    assert anonymizer.Pass2Unavailable is Pass2Unavailable

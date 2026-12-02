@@ -12,9 +12,10 @@ from typing import Optional, Protocol
 
 from adapters.base import RawRecord
 
+from .model import Pass2Unavailable
 from .types import Pass1Result, Span
 
-__all__ = ["Anonymized", "Anonymizer", "Pass1Result", "Span"]
+__all__ = ["Anonymized", "Anonymizer", "Pass1Result", "Pass2Unavailable", "Span"]
 
 STATUS = "skeleton"
 ROLE = "Replaces names with operational roles, in two passes, keeping no key."
@@ -45,7 +46,11 @@ class Anonymized:
 
 class Anonymizer(Protocol):
     def anonymize(self, record: RawRecord) -> Anonymized:
-        """Both passes. Must run where the raw records are, before anything leaves that machine."""
+        """Both passes. Must run where the raw records are, before anything leaves that machine.
+
+        Raises ``Pass2Unavailable`` when Pass 2 fails or times out: the caller must not forward
+        the record (Q16), since Pass 1 output alone never reaches the Record.
+        """
         raise NotImplementedError
 
     def audit(self, sample: list[RawRecord], marked: list[list[str]]) -> float:

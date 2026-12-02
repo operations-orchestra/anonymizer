@@ -10,13 +10,19 @@ import ipaddress
 from typing import Iterable, Protocol, Sequence, Union, runtime_checkable
 from urllib.parse import urlsplit
 
-from .types import Span
+from .types import Pass1Result, Span
 
 Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
 # Private networks accepted without an allowlist: RFC 1918. Loopback is checked separately.
 RFC1918: tuple[Network, ...] = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 LOCAL_NAMES = frozenset({"localhost"})
+
+
+class Pass2Unavailable(RuntimeError):
+    """Pass 2 failed, timed out, or broke its contract. The record is held back (Q16):
+    the caller must not forward it, since Pass 1 output alone never reaches the Record.
+    The message names the failure only, never the record's text."""
 
 
 class EndpointRefused(ValueError):
@@ -100,3 +106,22 @@ def check_endpoint(url: str, allow: Iterable[str] = ()) -> str:
         raise EndpointRefused(f"Pass 2 endpoint host {host!r} is not loopback, RFC 1918 or allowlisted: "
                               "raw text may go only to a model on this machine or the experiment's network")
     return url
+
+
+def run_pass2(model: SpanModel, result: Pass1Result) -> tuple[Span, ...]:
+    """Ask ``model`` for spans in ``result.text``; raise ``Pass2Unavailable`` on any failure.
+
+    A failure is any exception from the model (a timeout is the model client's own, raised
+    as an exception), or output that is not a list of spans that fit ``result.text``.
+    """
+    try:
+        spans = model.find(result.text, result.hints)
+    except Exception as e:
+        raise Pass2Unavailable(f"Pass 2 failed ({type(e).__name__}); record held back") from e
+    if not isinstance(spans, (list, tuple)) or not all(isinstance(s, Span) for s in spans):
+        raise Pass2Unavailable(f"Pass 2 returned {type(spans).__name__}, not a list of spans; record held back")
+    for s in spans:
+        if result.text[s.start:s.end] != s.text:
+            raise Pass2Unavailable(f"Pass 2 returned a span at [{s.start}, {s.end}) that does not fit the "
+                                   "text it read; record held back")
+    return tuple(spans)
