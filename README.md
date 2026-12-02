@@ -13,6 +13,15 @@ operations-orchestra/
 ├── aggregator/  orchestrator/  sparsifier/  summarizer/  utils/
 ```
 
+```bash
+mkdir operations-orchestra && cd operations-orchestra
+for r in aggregator anonymizer example-device orchestrator sparsifier summarizer utils; do
+    git clone git@github.com:operations-orchestra/$r.git
+done
+```
+
+Without an SSH key on GitHub, clone over HTTPS instead: `https://github.com/operations-orchestra/$r.git`.
+
 The tests use only the synthetic people and shifts in `tests/fixtures/`. They never read the real
 shift list or people directory, and they clear `ORCHESTRA_SHIFTLIST` and `ORCHESTRA_PEOPLE` before
 every test.
