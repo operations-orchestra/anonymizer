@@ -63,6 +63,7 @@ def _given_initials(given: str) -> set[str]:
     return out
 
 
+FUZZY_MIN = 5  # a given or family token this long or longer may match fuzzily (Q4)
 SHORT = 3  # a form of this many characters or fewer is matched whole-word, case-sensitively
 
 
@@ -98,10 +99,10 @@ def _words(source: str) -> list[str]:
 
 
 def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]:
-    found: set[tuple[str, str]] = set()
+    found: dict[tuple[str, str], bool] = {}   # (form, kind) -> a given or family token (Q4)
 
-    def add(form: str, kind: str = "name") -> None:
-        found.add((form, kind))
+    def add(form: str, kind: str = "name", token: bool = False) -> None:
+        found[form, kind] = found.get((form, kind), False) or token
 
     givens = _given_forms(person.givenname)
     families = particle_forms(person.familyname)
@@ -116,11 +117,11 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
         for f in families:
             add(f"{i} {f}")
     for g in givens:
-        add(g)
+        add(g, token=" " not in g)
         for word in g.split(" "):
-            add(word)
+            add(word, token=True)
     for f in families | family_parts(person.familyname):
-        add(f)
+        add(f, token=" " not in f)
     for nick in person.nicknames:
         for n in variant_forms(nick):
             add(n, "initials" if _is_initials(nick) else "name")
@@ -136,12 +137,12 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
 
     spellings = _directory_spellings(person)
     out: set[Variant] = set()
-    for form, kind in found:
+    for (form, kind), token in found.items():
         if _is_short(form):
             for cased in spellings.get(form, {form}):
                 out.add(Variant(cased, kind, person.id, short=True))
         else:
-            out.add(Variant(form, kind, person.id))
+            out.add(Variant(form, kind, person.id, fuzzy_ok=token and len(form) >= FUZZY_MIN))
     return frozenset(out)
 
 

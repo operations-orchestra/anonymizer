@@ -5,6 +5,7 @@ here. The word list is passed in, so the tests do not depend on the tracked list
 """
 import pytest
 
+from anonymizer.normalise import normalise, variant_forms
 from anonymizer.people import Person, YamlPeopleDirectory
 from anonymizer.variants import Variant, person_variants, variants
 
@@ -181,3 +182,43 @@ def test_a_form_in_a_script_without_case_is_not_short(directory):
 def test_short_forms_are_never_fuzzy(directory):
     for pid in directory.ids():
         assert not any(v.short and v.fuzzy_ok for v in person_variants(directory.get(pid), NO_WORDS))
+
+
+# --- box 4: fuzzy_ok = a given or family token of 5 or more characters (Q4) ------------------
+
+def fuzzy_forms(person):
+    return {v.form for v in person_variants(person, NO_WORDS) if v.fuzzy_ok}
+
+
+def test_given_and_family_tokens_of_five_or_more_are_fuzzy(directory):
+    assert {"mohammad", "haddad"} <= fuzzy_forms(directory.get(345678))
+    assert {"pieter"} <= fuzzy_forms(directory.get(456789))
+    assert {"ellis"} <= fuzzy_forms(directory.get(567890))
+    assert {"lihua"} <= fuzzy_forms(directory.get(234567))
+
+
+def test_tokens_under_five_are_not_fuzzy(directory):
+    assert not {"berg", "mark", "jane"} & (fuzzy_forms(directory.get(456789))
+                                           | fuzzy_forms(directory.get(567890))
+                                           | fuzzy_forms(directory.get(123456)))
+
+
+def test_overlay_logins_emails_and_multi_word_forms_are_exact_only(directory):
+    for pid in directory.ids():
+        p = directory.get(pid)
+        exact = {normalise(x).text for x in p.nicknames + p.spellings + p.aliases + p.logins + p.emails}
+        given_family = {w for x in (p.givenname, p.familyname) for f in variant_forms(x)
+                        for w in (f, f.replace(" ", ""), *f.split(" "))}
+        for v in person_variants(p, NO_WORDS):
+            if v.fuzzy_ok:
+                assert " " not in v.form and v.kind == "name"
+                assert v.form in given_family or v.form not in exact
+
+
+def test_spellings_are_not_fuzzy(directory):
+    assert not {"muhammad", "muhamad", "mohammed", "helen"} & (
+        fuzzy_forms(directory.get(345678)) | fuzzy_forms(directory.get(234567)))
+
+
+def test_compound_family_parts_are_fuzzy():
+    assert {"espinoza", "garcia"} <= fuzzy_forms(Person(id=5, familyname="Espinoza García", givenname="Ana"))
