@@ -125,3 +125,28 @@ def test_logins_and_emails_with_their_kind(directory):
 def test_emails_are_folded():
     p = Person(id=8, familyname="Kim", givenname="Sora", emails=("Sora.Kim@Example.org",))
     assert "sora.kim@example.org" in forms(p, kind="email")
+
+
+# --- box 2: initials only when they are listed as a nickname --------------------------------
+
+def test_initials_are_never_generated():
+    f = forms(LI_HUA) | forms(Person(id=9, familyname="Doe", givenname="Jane"))
+    for initials in ("lhy", "lh", "l.h.", "ly", "l.y.", "jd", "j.d.", "j. d."):
+        assert initials not in f
+        assert initials.upper() not in f
+
+
+def test_initials_listed_as_a_nickname_have_kind_initials(directory):
+    kinds = {v.kind for v in person_variants(directory.get(123456), NO_WORDS) if v.form in {"JD", "jd"}}
+    assert kinds == {"initials"}
+
+
+@pytest.mark.parametrize("nick", ["JD", "J.D.", "J. D.", "JPM"])
+def test_what_counts_as_initials(nick):
+    p = Person(id=10, familyname="Doe", givenname="Jane", nicknames=(nick,))
+    assert {v.kind for v in person_variants(p, NO_WORDS) if v.form in {nick, nick.casefold()}} == {"initials"}
+
+
+def test_a_capitalised_nickname_is_a_name():
+    p = Person(id=11, familyname="Doe", givenname="Jane", nicknames=("Jo",))
+    assert {v.kind for v in person_variants(p, NO_WORDS) if v.form in {"Jo", "jo"}} == {"name"}

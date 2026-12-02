@@ -36,6 +36,13 @@ def _given_forms(given: str) -> set[str]:
     return out
 
 
+def _is_initials(nickname: str) -> bool:
+    """A nickname written as initials: 1 to 4 capital letters, with or without dots and spaces
+    (JD, J.D., J. D., JPM). Initials are never generated (design: HB, HE, HF, HO are detectors)."""
+    letters = nickname.replace(".", "").replace(" ", "")
+    return 0 < len(letters) <= 4 and letters.isalpha() and letters.isupper()
+
+
 def _initial_forms(letters: list[str]) -> set[str]:
     """One or more initials as they are written: L, L. ; LH, L.H., L. H., L H."""
     if len(letters) == 1:
@@ -81,7 +88,7 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
         add(f)
     for nick in person.nicknames:
         for n in variant_forms(nick):
-            add(n)
+            add(n, "initials" if _is_initials(nick) else "name")
             for f in families:
                 add(f"{n} {f}")
     for name in person.spellings + person.aliases:
