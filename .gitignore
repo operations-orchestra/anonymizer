@@ -1,2 +1,8 @@
 __pycache__/
 *.pyc
+
+# Indico downloads (CMS slides, may be internal): never committed or graphed.
+indico_downloads/
+# OS and editor clutter.
+.DS_Store
+*~
