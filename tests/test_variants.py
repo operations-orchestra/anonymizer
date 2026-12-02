@@ -222,3 +222,31 @@ def test_spellings_are_not_fuzzy(directory):
 
 def test_compound_family_parts_are_fuzzy():
     assert {"espinoza", "garcia"} <= fuzzy_forms(Person(id=5, familyname="Espinoza García", givenname="Ana"))
+
+
+# --- box 5: common_word = the form is in the jargon or English list --------------------------
+
+def common_forms(person, words):
+    return {v.form for v in person_variants(person, words) if v.common_word}
+
+
+def test_common_word_follows_the_word_list(directory):
+    words = frozenset({"mark", "ellis", "mo"})
+    assert common_forms(directory.get(567890), words) == {"mark", "ellis"}
+    assert common_forms(directory.get(345678), words) == {"Mo"}   # short forms compare folded
+
+
+def test_multi_word_forms_are_not_common_words(directory):
+    assert not any(" " in f for f in common_forms(directory.get(567890), frozenset({"mark", "ellis"})))
+
+
+def test_the_tracked_lists_are_the_default(directory):
+    assert "mark" in common_forms(directory.get(567890), None)
+    assert "ellis" not in common_forms(directory.get(567890), None)
+
+
+def test_variants_of_several_people_in_a_stable_order(directory):
+    people = [directory.get(i) for i in sorted(directory.ids())]
+    first = variants(people, NO_WORDS)
+    assert first == variants(reversed(people), NO_WORDS)
+    assert {v.person_id for v in first} == set(directory.ids())

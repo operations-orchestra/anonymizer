@@ -12,6 +12,7 @@ from typing import Iterable
 from anonymizer.normalise import family_parts, normalise, particle_forms, variant_forms
 from anonymizer.people import Person
 from anonymizer.types import Kind
+from anonymizer.wordlists import common_words
 
 __all__ = ["Variant", "person_variants", "variants"]
 
@@ -98,7 +99,11 @@ def _words(source: str) -> list[str]:
     return out
 
 
-def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]:
+def person_variants(person: Person, words: frozenset[str] | None = None) -> frozenset[Variant]:
+    """Every variant of one person. ``words`` are the folded common and jargon words that set
+    ``common_word``; ``None`` means the tracked lists (``wordlists.common_words()``)."""
+    if words is None:
+        words = common_words()
     found: dict[tuple[str, str], bool] = {}   # (form, kind) -> a given or family token (Q4)
 
     def add(form: str, kind: str = "name", token: bool = False) -> None:
@@ -140,13 +145,17 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
     for (form, kind), token in found.items():
         if _is_short(form):
             for cased in spellings.get(form, {form}):
-                out.add(Variant(cased, kind, person.id, short=True))
+                out.add(Variant(cased, kind, person.id, short=True, common_word=form in words))
         else:
-            out.add(Variant(form, kind, person.id, fuzzy_ok=token and len(form) >= FUZZY_MIN))
+            out.add(Variant(form, kind, person.id, fuzzy_ok=token and len(form) >= FUZZY_MIN,
+                            common_word=form in words))
     return frozenset(out)
 
 
-def variants(people: Iterable[Person], words: frozenset[str]) -> tuple[Variant, ...]:
+def variants(people: Iterable[Person], words: frozenset[str] | None = None) -> tuple[Variant, ...]:
+    """The variants of everyone in ``people``, in a stable order (person id, form, kind)."""
+    if words is None:
+        words = common_words()
     out: set[Variant] = set()
     for p in people:
         out |= person_variants(p, words)
