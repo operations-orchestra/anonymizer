@@ -11,7 +11,7 @@ import pytest
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
-from anonymizer.audit import SAMPLE_FILE, Traced, export, sample
+from anonymizer.audit import SAMPLE_FILE, AuditScore, Traced, export, sample, score
 
 
 def traced(source, i, hints=0, text="x", anonymized_text=None, replaced=()):
@@ -116,3 +116,79 @@ def test_export_never_overwrites_a_sample(tmp_path):
     export([traced("elog", 1)], tmp_path / "audit")
     with pytest.raises(FileExistsError):
         export([traced("elog", 2)], tmp_path / "audit")
+
+
+# --- box 5: recall and over-redaction from the reviewed file ---
+
+def reviewed(tmp_path, *entries):
+    """A reviewed sample: ``entries`` are (raw, replaced, marked, wrongly_replaced)."""
+    folder = tmp_path / "audit"
+    folder.mkdir()
+    with open(folder / SAMPLE_FILE, "w", encoding="utf-8") as f:
+        for i, (raw, replaced, marked, wrong) in enumerate(entries):
+            f.write(json.dumps({"native_id": str(i), "source": "elog", "raw": raw, "anonymized": "?",
+                                "replaced": replaced, "marked": marked, "wrongly_replaced": wrong}) + "\n")
+    return folder
+
+
+def test_recall_counts_every_marked_occurrence(tmp_path):
+    #             0         1         2         3
+    #             0123456789012345678901234567890123456
+    raw_a = "Jane Doe paged Mark; Jane Doe again."
+    folder = reviewed(tmp_path,
+                      (raw_a, [[0, 8]], ["Jane Doe", "Mark"], []),       # 1 of 3 covered
+                      ("Called Li Hua Yu.", [[7, 16]], ["Li Hua Yu"], []))  # 1 of 1
+    s = score(folder)
+    assert (s.marked, s.covered) == (4, 2)
+    assert s.recall == 0.5
+
+
+def test_an_occurrence_split_over_two_spans_counts_as_covered(tmp_path):
+    s = score(reviewed(tmp_path, ("Jane Doe paged.", [[0, 4], [5, 8]], ["Jane Doe"], [])))
+    assert s.recall == 1.0
+
+
+def test_a_partly_covered_occurrence_is_missed(tmp_path):
+    s = score(reviewed(tmp_path, ("Jane Doe paged.", [[0, 4]], ["Jane Doe"], [])))
+    assert s.recall == 0.0
+
+
+def test_marks_match_whole_words_only(tmp_path):
+    s = score(reviewed(tmp_path, ("Mark marked Marker; Mark.", [[0, 4]], ["Mark"], [])))
+    assert (s.marked, s.covered) == (2, 1)
+
+
+def test_over_redaction_counts_replacements_listed_as_wrong(tmp_path):
+    folder = reviewed(tmp_path,
+                      ("Will check. Jane Doe paged.", [[0, 4], [12, 20]], ["Jane Doe"], ["Will"]),
+                      ("Rose paged.", [[0, 4]], ["Rose"], []))
+    s = score(folder)
+    assert (s.replacements, s.wrong) == (3, 1)
+    assert s.over_redaction == pytest.approx(1 / 3)
+    assert s.recall == 1.0
+
+
+def test_no_marks_or_no_replacements_give_no_ratio(tmp_path):
+    s = score(reviewed(tmp_path, ("HB hot towers.", [], [], [])))
+    assert (s.recall, s.over_redaction) == (None, None)
+
+
+def test_a_mark_missing_from_the_raw_text_stops_scoring_without_showing_it(tmp_path):
+    folder = reviewed(tmp_path, ("ok", [], [], []), ("Jane Doe paged.", [], ["Jnae Doe"], []))
+    with pytest.raises(ValueError, match="line 2") as e:
+        score(folder)
+    assert "Jnae" not in str(e.value)
+
+
+def test_a_wrong_replacement_matching_no_span_stops_scoring(tmp_path):
+    with pytest.raises(ValueError, match="line 1"):
+        score(reviewed(tmp_path, ("Will check.", [], [], ["Will"])))
+
+
+def test_the_printed_score_holds_only_aggregates(tmp_path):
+    s = score(reviewed(tmp_path, ("Jane Doe paged Mark.", [[0, 8]], ["Jane Doe", "Mark"], [])))
+    out = str(s)
+    assert "recall 0.500 (1/2 marked occurrences)" in out
+    assert "over-redaction 0.000 (0/1 replacements)" in out
+    assert "Jane" not in out and "Mark" not in out and "paged" not in out
+    assert isinstance(s, AuditScore)

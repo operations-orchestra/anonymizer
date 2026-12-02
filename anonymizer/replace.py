@@ -35,7 +35,7 @@ from anonymizer.normalise import normalise
 from anonymizer.types import Pass1Result, Span
 from anonymizer.variants import Variant
 
-__all__ = ["author_role", "pass1", "pass2", "rewrite_fields", "strip_author"]
+__all__ = ["author_role", "pass1", "pass1_edits", "pass2", "rewrite_fields", "strip_author", "to_original"]
 
 Roles = Mapping[int, tuple[str, ...]]
 
@@ -61,10 +61,30 @@ def _shift(offset: int, edits: list[tuple[int, int, str]]) -> int:
     return offset + sum(len(new) - (end - start) for start, end, new in edits if end <= offset)
 
 
+def pass1_edits(text: str, replaced: Iterable[Span], roles: Roles) -> list[tuple[int, int, str]]:
+    """The ``(start, end, token)`` edits Pass 1 writes into ``text``, possessives included."""
+    return [_edit(text, s, roles) for s in replaced]
+
+
+def to_original(edits: Iterable[tuple[int, int, str]], start: int, end: int) -> tuple[int, int]:
+    """``[start, end)`` in the text ``edits`` produced, mapped back to the text they were written
+    into. An end that falls inside a token stretches over all it replaced; so does a start."""
+    a = b = None
+    delta = 0
+    for s, e, new in sorted(edits):
+        rs, re_ = s + delta, s + delta + len(new)
+        if a is None and start < re_:
+            a = start - delta if start < rs else s
+        if b is None and end <= re_:
+            b = end - delta if end <= rs else e
+        delta += len(new) - (e - s)
+    return (start - delta if a is None else a), (end - delta if b is None else b)
+
+
 def pass1(text: str, matches: Matches, roles: Roles) -> Pass1Result:
     """Pass 1's result for ``text``: every replaced span written as its token, given ``roles``
     (``on_shift``), and every hint moved into the rewritten text."""
-    edits = [_edit(text, s, roles) for s in matches.replaced]
+    edits = pass1_edits(text, matches.replaced, roles)
     hints = tuple(replace(h, start=_shift(h.start, edits), end=_shift(h.start, edits) + len(h.text))
                   for h in matches.hints)
     return Pass1Result(_rewrite(text, edits), matches.replaced, hints)

@@ -16,15 +16,16 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Optional, Sequence
 
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
 
-__all__ = ["AUDIT_DIR", "SAMPLE_FILE", "Traced", "export", "sample"]
+__all__ = ["AUDIT_DIR", "SAMPLE_FILE", "AuditScore", "Traced", "export", "sample", "score"]
 
 AUDIT_DIR = "audit"           # git-ignored in every repository (Q19)
 SAMPLE_FILE = "sample.jsonl"
@@ -103,3 +104,76 @@ def export(records: Sequence[Traced], dir: os.PathLike | str) -> Path:
             f.write(json.dumps(_entry(t), ensure_ascii=False) + "\n")
     path.chmod(0o600)
     return path
+
+
+@dataclass(frozen=True)
+class AuditScore:
+    """The aggregates of a reviewed sample: the only numbers that leave the machine (Q19)."""
+
+    records: int
+    marked: int          # occurrences in the raw text of the names reviewers marked
+    covered: int         # of those, the ones a replaced stretch covers entirely
+    replacements: int    # replaced stretches, both passes
+    wrong: int           # of those, the ones reviewers listed as wrongly replaced
+
+    @property
+    def recall(self) -> Optional[float]:
+        """The go/no-go number (Q18); ``None`` when nothing was marked."""
+        return self.covered / self.marked if self.marked else None
+
+    @property
+    def over_redaction(self) -> Optional[float]:
+        """Reported only (Q18); ``None`` when nothing was replaced."""
+        return self.wrong / self.replacements if self.replacements else None
+
+    def __str__(self) -> str:
+        def ratio(x: Optional[float]) -> str:
+            return "n/a" if x is None else f"{x:.3f}"
+        return (f"audit of {self.records} records: recall {ratio(self.recall)} "
+                f"({self.covered}/{self.marked} marked occurrences); over-redaction "
+                f"{ratio(self.over_redaction)} ({self.wrong}/{self.replacements} replacements)")
+
+
+def _occurrences(raw: str, name: str) -> Iterator[tuple[int, int]]:
+    """Whole-word, case-sensitive occurrences of ``name`` in ``raw``: reviewers copy it as written."""
+    for m in re.finditer(rf"(?<!\w){re.escape(name)}(?!\w)", raw):
+        yield m.start(), m.end()
+
+
+def _covered(raw: str, a: int, b: int, replaced: Sequence[tuple[int, int]]) -> bool:
+    """Every character of ``raw[a:b]`` but white space lies in a replaced stretch."""
+    return all(raw[i].isspace() or any(s <= i < e for s, e in replaced) for i in range(a, b))
+
+
+def score(dir: os.PathLike | str) -> AuditScore:
+    """Recall and over-redaction of the reviewed ``dir/sample.jsonl`` (Q18).
+
+    Recall: the fraction of occurrences of the ``marked`` names in the raw text that a replaced
+    stretch covers. Over-redaction: the fraction of replaced stretches whose raw text is listed
+    in ``wrongly_replaced``. A marked name absent from the raw text, or a listed wrong
+    replacement matching no replaced stretch, is a reviewing slip: it stops scoring, and the
+    error gives the line number only, never the text.
+    """
+    path = Path(dir) / SAMPLE_FILE
+    records = marked = covered = replacements = wrong = 0
+    with open(path, encoding="utf-8") as f:
+        for line_no, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            entry = json.loads(line)
+            raw = entry["raw"]
+            replaced = [tuple(r) for r in entry["replaced"]]
+            records += 1
+            for name in set(filter(None, entry["marked"])):
+                found = list(_occurrences(raw, name))
+                if not found:
+                    raise ValueError(f"{path} line {line_no}: a marked name does not occur in the raw text")
+                marked += len(found)
+                covered += sum(_covered(raw, a, b, replaced) for a, b in found)
+            listed = set(filter(None, entry["wrongly_replaced"]))
+            texts = [raw[a:b] for a, b in replaced]
+            if listed - set(texts):
+                raise ValueError(f"{path} line {line_no}: a wrongly replaced entry matches no replaced stretch")
+            replacements += len(texts)
+            wrong += sum(t in listed for t in texts)
+    return AuditScore(records, marked, covered, replacements, wrong)

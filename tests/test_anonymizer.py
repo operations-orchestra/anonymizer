@@ -175,3 +175,17 @@ def test_a_hint_pass2_covers_is_resolved(directory, shifts):
     t = anon.trace(record("The tracker tripped. Mark the run bad.", t_event=EVENING, t_recorded=EVENING))
     assert t.unresolved_hints == 0
     assert t.anonymized.record.text == "The tracker tripped. [person] the run bad."
+
+
+# --- box 5: the trace gives every replaced stretch in raw-text offsets, Pass 2's too ---
+
+def test_trace_maps_pass2_spans_back_to_the_raw_text(directory, shifts):
+    text = "Jane Doe and Smith checked HBP02."
+    t = Pass1Anonymizer(directory, shifts, model=FakeModel("Smith")).trace(record(text))
+    assert [text[a:b] for a, b in t.replaced] == ["Jane Doe", "Smith"]
+
+
+def test_a_pass2_span_over_a_token_maps_to_the_whole_name(directory, shifts):
+    text = "Jane Doe and Smith checked HBP02."
+    t = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and")).trace(record(text))
+    assert [text[a:b] for a, b in t.replaced] == ["Jane Doe and"]

@@ -23,7 +23,7 @@ from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
 from anonymizer.model import SpanModel, StubModel, run_pass2
 from anonymizer.people import PeopleDirectory
-from anonymizer.replace import pass1, pass2, rewrite_fields, strip_author
+from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original
 from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
 from anonymizer.variants import Variant, variants
@@ -48,6 +48,17 @@ class _Counts:
             else:
                 self.removed += 1
             self.found_by_model += by_model
+
+
+def _union(spans: Iterable[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
+    """``spans`` sorted, with overlapping ones merged: a Pass 2 span over a Pass 1 token is one stretch."""
+    out: list[tuple[int, int]] = []
+    for a, b in sorted(spans):
+        if out and a < out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return tuple(out)
 
 
 class Pass1Anonymizer:
@@ -89,7 +100,9 @@ class Pass1Anonymizer:
         counts.add(applied, roles, by_model=True)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)
                                        for h in r1.hints)
-        return final, tuple((s.start, s.end) for s in r1.replaced)
+        edits = pass1_edits(text, r1.replaced, roles)
+        spans = [(s.start, s.end) for s in r1.replaced] + [to_original(edits, s.start, s.end) for s in applied]
+        return final, _union(spans)
 
     def trace(self, record: RawRecord) -> Traced:
         """``anonymize``, with what the audit needs besides: the stretches of the raw text that
