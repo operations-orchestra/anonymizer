@@ -78,3 +78,27 @@ def test_variant_forms(name, forms):
 def test_text_written_with_ue_matches_a_variant_of_the_directory_name():
     assert normalise("Mueller").text in variant_forms("Müller")
     assert normalise("Muller").text in variant_forms("Müller")
+
+
+# --- hyphens and spaces are the same ---------------------------------------------------------
+
+@pytest.mark.parametrize("raw", [
+    "Li Hua", "Li-Hua", "Li‐Hua", "Li‑Hua", "Li–Hua", "Li  Hua", "Li\tHua",
+    "Li\nHua", "Li - Hua", "Li Hua", "Li　Hua",
+])
+def test_hyphens_and_spaces_fold_to_one_space(raw):
+    assert normalise(raw).text == "li hua"
+
+
+def test_a_soft_hyphen_is_dropped():
+    assert normalise("Ber­g").text == "berg"
+
+
+def test_a_collapsed_run_maps_back_to_the_whole_run():
+    raw = "Li - Hua, Mo"
+    n = normalise(raw)
+    assert n.text == "li hua, mo"
+    assert n.to_original(2, 3) == (2, 5)               # the one space is " - "
+    assert n.to_original(0, 6) == (0, 8)               # "Li - Hua"
+    s = n.text.index("mo")
+    assert raw.__getitem__(slice(*n.to_original(s, s + 2))) == "Mo"

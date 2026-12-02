@@ -5,6 +5,9 @@ Folding can change the length of the text (ß → ss, ﬁ → fi, e + U+0301 →
 character keeps the span of original characters it came from: matches found in the folded text
 are mapped back to the original with ``Normalised.to_original``.
 
+Hyphens and white space are the same: any run of them folds to one space, so Li-Hua,
+Li Hua and "Li - Hua" compare equal. A soft hyphen is dropped.
+
 Each original character is folded on its own, so the map is exact. This differs from folding
 the whole string only where NFKC would compose across characters (conjoining Hangul jamo).
 """
@@ -18,6 +21,11 @@ __all__ = ["Normalised", "normalise", "variant_forms"]
 # German transliterations, written as the extra variant forms of a name (Müller → Mueller).
 _TRANSLITERATIONS = {"ü": "ue", "ö": "oe", "ä": "ae", "ß": "ss"}
 
+# Hyphens folded to a space, like white space (hyphen-minus, hyphen, non-breaking hyphen,
+# figure dash, en dash, small and full-width hyphen-minus).
+_HYPHENS = frozenset("-\u2010\u2011\u2012\u2013\ufe63\uff0d")
+_SOFT_HYPHEN = "\u00ad"
+
 # Letters with no Unicode decomposition that a reader treats as accented Latin letters.
 _EXTRA_FOLDS = {"ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ı": "i", "æ": "ae", "œ": "oe"}
 
@@ -30,6 +38,10 @@ def _is_accent(ch: str) -> bool:
 
 
 def _fold(chunk: str) -> str:
+    if chunk in _HYPHENS or chunk.isspace():
+        return " "
+    if chunk == _SOFT_HYPHEN:
+        return ""
     out = unicodedata.normalize("NFKD", chunk)
     out = "".join(c for c in out if not _is_accent(c)).casefold()
     out = unicodedata.normalize("NFKD", out)            # case-folding can bring accents back (İ → i̇)
@@ -66,6 +78,9 @@ def normalise(text: str) -> Normalised:
     ends: list[int] = []
     for i, ch in enumerate(text):
         folded = _fold(ch)
+        if folded == " " and out and out[-1].endswith(" "):
+            ends[-1] = i + 1                            # one space for the whole run
+            continue
         out.append(folded)
         starts.extend([i] * len(folded))
         ends.extend([i + 1] * len(folded))
