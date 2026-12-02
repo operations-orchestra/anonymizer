@@ -1,0 +1,82 @@
+"""Step 7 (Matcher): where the people on shift are named in a text.
+
+Synthetic people only: the ones in ``fixtures/people.example.yaml`` and its overlay, or built
+here. The word list is passed in, so the tests do not depend on the tracked lists' contents.
+Every span indexes the original text; ``Matches.replaced`` and ``Matches.hints`` are sorted.
+"""
+import pytest
+
+from anonymizer.matcher import Matches, match
+from anonymizer.people import Person, YamlPeopleDirectory
+from anonymizer.variants import variants
+
+NO_WORDS = frozenset()
+
+JANE, LI_HUA, MOHAMMAD, PIETER, MARK = 123456, 234567, 345678, 456789, 567890
+
+
+@pytest.fixture(scope="module")
+def directory(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"),
+                               fixture_path("people.overlay.example.yaml"))
+
+
+@pytest.fixture(scope="module")
+def on_shift(directory):
+    """The variants of everyone in the synthetic directory, with no common words."""
+    return variants([directory.get(i) for i in directory.ids()], NO_WORDS)
+
+
+def found(m: Matches, which="replaced"):
+    return [(s.text, s.person_ids) for s in getattr(m, which)]
+
+
+def texts(m: Matches, which="replaced"):
+    return [s.text for s in getattr(m, which)]
+
+
+# --- box 1: exact multi-token matching on normalised text -----------------------------------
+
+def test_full_names_in_both_orders(on_shift):
+    m = match("Li Hua Yu called; later Yu Li Hua again.", on_shift, NO_WORDS)
+    assert found(m) == [("Li Hua Yu", (LI_HUA,)), ("Yu Li Hua", (LI_HUA,))]
+
+
+def test_nickname_with_family_name_and_family_comma_given(on_shift):
+    m = match("Helen Yu and Doe, Jane checked HBP02.", on_shift, NO_WORDS)
+    assert found(m) == [("Helen Yu", (LI_HUA,)), ("Doe, Jane", (JANE,))]
+
+
+def test_matching_is_on_folded_text(on_shift):
+    # Case, hyphens, accents and runs of white space all fold away.
+    m = match("JANE  DOE, li-hua yu and Piéter van der Berg", on_shift, NO_WORDS)
+    assert texts(m) == ["JANE  DOE", "li-hua yu", "Piéter van der Berg"]
+
+
+def test_offsets_index_the_original_text(on_shift):
+    text = "Straße ﬁx: Jane Doe, then Li Hua Yu."
+    m = match(text, on_shift, NO_WORDS)
+    assert [text[s.start:s.end] for s in m.replaced] == ["Jane Doe", "Li Hua Yu"]
+    assert all(s.reason == "exact" and s.kind == "name" for s in m.replaced)
+
+
+def test_whole_words_only(on_shift):
+    # "Haddad" inside a longer word, and a full name glued to letters, are not names.
+    m = match("Haddadian wrote to Jane Doessel.", on_shift, NO_WORDS)
+    assert texts(m) == ["Jane"]
+
+
+def test_an_alias_in_another_script(on_shift):
+    m = match("余丽华 called.", on_shift, NO_WORDS)
+    assert found(m) == [("余丽华", (LI_HUA,))]
+
+
+def test_scripts_written_without_spaces_have_no_word_boundary(on_shift):
+    # Chinese and Japanese put no space between words, so the alias matches inside a sentence.
+    m = match("今天余丽华值班。", on_shift, NO_WORDS)
+    assert found(m) == [("余丽华", (LI_HUA,))]
+
+
+def test_logins_match_exactly(on_shift):
+    m = match("ssh by mhaddad at 03:00", on_shift, NO_WORDS)
+    assert [(s.text, s.kind) for s in m.replaced] == [("mhaddad", "login")]

@@ -1,0 +1,89 @@
+"""Matcher: where the people on shift are named in a text (design, "Pass 1"; dev-plan step 7).
+
+``match(text, variants, words)`` returns ``Matches(replaced, hints)``: the spans Pass 1 will
+replace, and the uncertain spans it leaves to Pass 2. **Both index the original text**; step 8
+(replacement) maps the hints into the rewritten text (Q22).
+
+Exact forms are found in the folded text (``normalise``) by walking a trie of every folded
+variant from each word start, so every candidate is seen, overlapping ones included, and the
+offset map turns each one back into original offsets. A match must start and end on a word
+boundary: the neighbouring folded character is not a letter or digit. Scripts written without
+spaces (Chinese, Japanese) have no word boundaries, so a name there matches inside a sentence.
+"""
+from __future__ import annotations
+
+import unicodedata
+from dataclasses import dataclass
+from typing import Iterable
+
+from anonymizer.normalise import normalise
+from anonymizer.types import Span
+from anonymizer.variants import Variant
+from anonymizer.wordlists import common_words
+
+__all__ = ["Matches", "match"]
+
+
+@dataclass(frozen=True)
+class Matches:
+    """What the matcher found in one text. Offsets index the original text."""
+
+    replaced: tuple[Span, ...]   # to replace, sorted by start, never overlapping
+    hints: tuple[Span, ...]      # left to Pass 2, sorted by start
+
+
+_END = ""  # trie key that holds the variants ending at a node (a character is never empty)
+_UNSPACED = ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH", "HIRAGANA", "KATAKANA")
+
+
+def _wordy(ch: str) -> bool:
+    """A character that joins the next one into a word: a letter or digit of a spaced script."""
+    return ch.isalnum() and not unicodedata.name(ch, "").startswith(_UNSPACED)
+
+
+def _trie(vs: Iterable[Variant]) -> dict:
+    root: dict = {}
+    for v in vs:
+        node = root
+        for ch in v.form:
+            node = node.setdefault(ch, {})
+        node.setdefault(_END, []).append(v)
+    return root
+
+
+def _exact(folded: str, trie: dict):
+    """(start, end, variants) of every variant found in ``folded``, on word boundaries."""
+    n = len(folded)
+    for i in range(n):
+        if i and _wordy(folded[i - 1]) and _wordy(folded[i]):
+            continue
+        node, j = trie, i
+        while j < n and folded[j] in node:
+            node = node[folded[j]]
+            j += 1
+            if _END in node and (j == n or not (_wordy(folded[j - 1]) and _wordy(folded[j]))):
+                yield i, j, node[_END]
+
+
+def _span(text: str, start: int, end: int, vs: list[Variant], reason: str) -> Span:
+    ids = tuple(sorted({v.person_id for v in vs}))
+    return Span(start, end, text[start:end], vs[0].kind, reason, ids)
+
+
+def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None = None) -> Matches:
+    """The names of ``variants`` (the people on shift) in ``text``. ``words`` are the folded common
+    and jargon words; ``None`` means the tracked lists (``wordlists.common_words()``)."""
+    if words is None:
+        words = common_words()
+    norm = normalise(text)
+    found: dict[tuple[int, int], list[Variant]] = {}
+    for i, j, vs in _exact(norm.text, _trie(v for v in variants if not v.short)):
+        found.setdefault(norm.to_original(i, j), []).extend(vs)
+    spans = [_span(text, a, b, vs, "exact") for (a, b), vs in found.items()]
+    replaced = [s for s in spans if not any(_inside(s, o) for o in spans if o is not s)]
+    return Matches(tuple(sorted(replaced, key=lambda s: (s.start, s.end))), ())
+
+
+def _inside(s: Span, o: Span) -> bool:
+    """``s`` lies within ``o`` and is shorter."""
+    return o.start <= s.start and s.end <= o.end and s.end - s.start < o.end - o.start
