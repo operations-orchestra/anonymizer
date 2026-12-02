@@ -265,3 +265,39 @@ def test_the_span_stops_before_the_possessive_suffix(on_shift, text, name, suffi
     (span,) = m.replaced
     assert span.text == name
     assert possessive(text, span) == suffix
+
+
+# --- box 8: overlaps: the longest match, then the leftmost (Q7); the losers become hints ----
+
+ANNA = Person(id=1, familyname="Kovacs", givenname="Anna")
+BELA = Person(id=2, familyname="Lind", givenname="Bela", nicknames=("Kovacs",))
+GRETA = Person(id=3, familyname="Lindgren", givenname="Greta", nicknames=("Kovacs",))
+
+
+def spans(ss):
+    return [(s.text, s.reason, s.person_ids) for s in ss]
+
+
+def test_the_leftmost_wins_between_equal_lengths():
+    m = match("Anna Kovacs Lind left.", variants([ANNA, BELA], NO_WORDS), NO_WORDS)
+    assert spans(m.replaced) == [("Anna Kovacs", "exact", (1,)), ("Lind", "exact", (2,))]
+    assert spans(m.hints) == [("Kovacs Lind", "overlap", (2,))]
+
+
+def test_the_longest_wins():
+    m = match("Anna Kovacs Lindgren left.", variants([ANNA, GRETA], NO_WORDS), NO_WORDS)
+    assert spans(m.replaced) == [("Anna", "exact", (1,)), ("Kovacs Lindgren", "exact", (3,))]
+    assert spans(m.hints) == [("Anna Kovacs", "overlap", (1,))]
+
+
+def test_a_match_within_the_winner_is_not_a_hint():
+    m = match("Anna Kovacs left.", variants([ANNA], NO_WORDS), NO_WORDS)
+    assert spans(m.replaced) == [("Anna Kovacs", "exact", (1,))]
+    assert m.hints == ()
+
+
+def test_replaced_spans_never_overlap(on_shift):
+    text = "Jane Doe Yu Li Hua Yu Mohammad Haddad Mo Mark Ellis Pieter van der Berg"
+    m = match(text, on_shift, NO_WORDS)
+    for a, b in zip(m.replaced, m.replaced[1:]):
+        assert a.end <= b.start

@@ -28,7 +28,9 @@ nothing at all in lower case mid-sentence, where it is the ordinary word.
 Every e-mail address is replaced (Q5): a known address keeps its owner (``exact``), any other one
 has none (``pattern``). Nothing inside an address is matched apart from it.
 
-Hints never cover a replaced span: a hint within one is dropped.
+Overlapping candidates are resolved by the longest match, then the leftmost (Q7). A loser
+that is not wholly inside a winner becomes a hint (``overlap``) for Pass 2. Hints never cover a
+replaced span: a hint within one is dropped.
 
 Possessives stay outside the span: "Jane's" gives the span "Jane". ``possessive(text, span)``
 returns the suffix that follows it ('s, ’s, or a bare ' after a final s), so that step 8 can
@@ -38,7 +40,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable
 
 from rapidfuzz.distance import DamerauLevenshtein
@@ -160,10 +162,23 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     emails = [_email(text, m, found) for m in _EMAIL.finditer(text)]
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     spans = emails + [s for s in spans if not any(_overlap(s, e) for e in emails)]
-    candidates = [s for s in spans if s.reason not in _HINTS]
-    replaced = [s for s in candidates if not any(_inside(s, o) for o in candidates if o is not s)]
-    hints = [h for h in spans if h.reason in _HINTS and not any(_covers(o, h) for o in replaced)]
+    replaced, losers = _resolve([s for s in spans if s.reason not in _HINTS])
+    hints = [h for h in spans if h.reason in _HINTS] + losers
+    hints = [h for h in hints if not any(_covers(o, h) for o in replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
+
+
+def _resolve(candidates: list[Span]) -> tuple[list[Span], list[Span]]:
+    """Q7: the longest candidate wins, then the leftmost. Returns the winners and, as ``overlap`` hints, the losers not wholly inside a winner."""
+    order = sorted(candidates, key=lambda s: (-(s.end - s.start), s.start))
+    winners: list[Span] = []
+    losers: list[Span] = []
+    for s in order:
+        if not any(_overlap(s, w) for w in winners):
+            winners.append(s)
+        elif not any(_covers(w, s) for w in winners):
+            losers.append(replace(s, reason="overlap"))
+    return winners, losers
 
 
 _EMAIL = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -204,11 +219,6 @@ def _sorted(spans: list[Span]) -> tuple[Span, ...]:
 def _covers(o: Span, s: Span) -> bool:
     """``s`` lies within ``o`` (or is the same span)."""
     return o.start <= s.start and s.end <= o.end
-
-
-def _inside(s: Span, o: Span) -> bool:
-    """``s`` lies within ``o`` and is shorter."""
-    return o.start <= s.start and s.end <= o.end and s.end - s.start < o.end - o.start
 
 
 _APOSTROPHES = ("'", "’")
