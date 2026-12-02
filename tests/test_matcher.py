@@ -6,7 +6,7 @@ Every span indexes the original text; ``Matches.replaced`` and ``Matches.hints``
 """
 import pytest
 
-from anonymizer.matcher import Matches, match, possessive
+from anonymizer.matcher import Matches, match, possessive, role_token
 from anonymizer.people import Person, YamlPeopleDirectory
 from anonymizer.variants import variants
 
@@ -301,3 +301,39 @@ def test_replaced_spans_never_overlap(on_shift):
     m = match(text, on_shift, NO_WORDS)
     for a, b in zip(m.replaced, m.replaced[1:]):
         assert a.end <= b.start
+
+
+# --- box 9: two people on shift match one form: the roles they share, or [person] -----------
+
+MARK_A = Person(id=11, familyname="Ellis", givenname="Mark")
+MARK_B = Person(id=12, familyname="Osei", givenname="Mark")
+
+
+def test_a_form_of_two_people_on_shift_is_a_shared_name():
+    m = match("Called Mark, then Mark Osei.", variants([MARK_A, MARK_B], NO_WORDS), NO_WORDS)
+    assert spans(m.replaced) == [("Mark", "shared-name", (11, 12)), ("Mark Osei", "exact", (12,))]
+
+
+def test_the_roles_two_people_share():
+    roles = {11: ("DQM shifter", "DCS shifter"), 12: ("DCS shifter", "HCAL DOC")}
+    assert role_token((11, 12), roles) == "[DCS shifter]"
+
+
+def test_no_shared_role_gives_person():
+    roles = {11: ("DQM shifter",), 12: ("HCAL DOC",)}
+    assert role_token((11, 12), roles) == "[person]"
+
+
+def test_one_person_with_several_roles():
+    roles = {11: ("DQM shifter", "DCS shifter")}
+    assert role_token((11,), roles) == "[DQM shifter/DCS shifter]"
+
+
+def test_shared_roles_keep_the_first_persons_order():
+    roles = {11: ("B", "A", "C"), 12: ("A", "B")}
+    assert role_token((11, 12), roles) == "[B/A]"
+
+
+def test_no_one_on_shift_or_no_owner_gives_person():
+    assert role_token((11,), {}) == "[person]"
+    assert role_token((), {11: ("DQM shifter",)}) == "[person]"

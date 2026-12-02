@@ -35,13 +35,16 @@ replaced span: a hint within one is dropped.
 Possessives stay outside the span: "Jane's" gives the span "Jane". ``possessive(text, span)``
 returns the suffix that follows it ('s, ’s, or a bare ' after a final s), so that step 8 can
 write ``[role]'s`` in every case.
+
+A replaced form that belongs to several people on shift is a ``shared-name``: it keeps all their
+ids, and ``role_token`` gives it the roles they share, or ``[person]`` if they share none.
 """
 from __future__ import annotations
 
 import re
 import unicodedata
 from dataclasses import dataclass, replace
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from rapidfuzz.distance import DamerauLevenshtein
 
@@ -50,7 +53,7 @@ from anonymizer.types import Span
 from anonymizer.variants import Variant
 from anonymizer.wordlists import common_words
 
-__all__ = ["Matches", "match", "possessive"]
+__all__ = ["Matches", "match", "possessive", "role_token"]
 
 
 @dataclass(frozen=True)
@@ -163,6 +166,8 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     spans = emails + [s for s in spans if not any(_overlap(s, e) for e in emails)]
     replaced, losers = _resolve([s for s in spans if s.reason not in _HINTS])
+    replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind != "email" else s
+                for s in replaced]
     hints = [h for h in spans if h.reason in _HINTS] + losers
     hints = [h for h in hints if not any(_covers(o, h) for o in replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
@@ -235,3 +240,14 @@ def possessive(text: str, span: Span) -> str:
                 and text[span.start - 1:span.start] not in _APOSTROPHES:
             return a
     return ""
+
+
+def role_token(person_ids: Iterable[int], roles: Mapping[int, tuple[str, ...]]) -> str:
+    """The token for a span of ``person_ids``, given everyone's roles on shift (``on_shift``):
+    the roles they all hold, in the first person's order and joined with ``/`` (Q6, Q21), or
+    ``[person]`` when they share none, or when one of them is not on shift."""
+    held = [roles.get(i, ()) for i in person_ids]
+    if not held or not all(held):
+        return "[person]"
+    shared = [r for r in held[0] if all(r in h for h in held[1:])]
+    return f"[{'/'.join(shared)}]" if shared else "[person]"
