@@ -16,7 +16,11 @@ word and with the directory's capitalisation, so "yu" or "Yuval" never match Yu.
 Misspellings are matched per token (a run of letters and digits in the folded text) against the
 variants marked ``fuzzy_ok`` (single given or family tokens of 5 or more characters, Q4), with
 the Damerau-Levenshtein distance: at most 1 for a name of 5-7 characters, 2 for 8 or more. A
-span that is an exact match for anyone is never reported as fuzzy.
+span that is an exact match for anyone is never reported as fuzzy. A fuzzy hit is only a hint
+for Pass 2 (``ambiguous-word``) when the token, or the name it is close to, is a common or
+jargon word: "Peter" near Pieter, "Bakers" near Baker.
+
+Hints never cover a replaced span: a hint within one is dropped.
 """
 from __future__ import annotations
 
@@ -129,11 +133,29 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         found.setdefault((a, b, "short"), []).extend(vs)
     for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
         a, b = norm.to_original(i, j)
-        if (a, b, "exact") not in found and (a, b, "short") not in found:
-            found.setdefault((a, b, "fuzzy"), []).extend(vs)
+        if (a, b, "exact") in found or (a, b, "short") in found:
+            continue
+        word = norm.text[i:j] in words
+        for v in vs:
+            reason = "ambiguous-word" if word or v.common_word else "fuzzy"
+            found.setdefault((a, b, reason), []).append(v)
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
-    replaced = [s for s in spans if not any(_inside(s, o) for o in spans if o is not s)]
-    return Matches(tuple(sorted(replaced, key=lambda s: (s.start, s.end))), ())
+    candidates = [s for s in spans if s.reason not in _HINTS]
+    replaced = [s for s in candidates if not any(_inside(s, o) for o in candidates if o is not s)]
+    hints = [h for h in spans if h.reason in _HINTS and not any(_covers(o, h) for o in replaced)]
+    return Matches(_sorted(replaced), _sorted(hints))
+
+
+_HINTS = frozenset({"ambiguous-word"})
+
+
+def _sorted(spans: list[Span]) -> tuple[Span, ...]:
+    return tuple(sorted(spans, key=lambda s: (s.start, s.end)))
+
+
+def _covers(o: Span, s: Span) -> bool:
+    """``s`` lies within ``o`` (or is the same span)."""
+    return o.start <= s.start and s.end <= o.end
 
 
 def _inside(s: Span, o: Span) -> bool:

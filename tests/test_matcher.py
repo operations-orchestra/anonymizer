@@ -135,3 +135,27 @@ def test_misspellings_over_the_limit_or_not_fuzzy(on_shift, typo):
 def test_an_exact_spelling_is_not_reported_as_fuzzy(on_shift):
     m = match("Muhamad and Mohammad", on_shift, NO_WORDS)
     assert [s.reason for s in m.replaced] == ["exact", "exact"]
+
+
+# --- box 4: a fuzzy hit that is a common or jargon word is a hint, not replaced -------------
+
+def test_a_fuzzy_hit_on_a_common_word_is_a_hint(directory):
+    words = frozenset({"peter"})
+    vs = variants([directory.get(PIETER)], words)
+    m = match("Peter checked the cooling.", vs, words)
+    assert m.replaced == ()
+    assert [(s.text, s.person_ids, s.reason) for s in m.hints] == [("Peter", (PIETER,), "ambiguous-word")]
+
+
+def test_a_fuzzy_hit_on_a_name_that_is_itself_a_word_is_a_hint():
+    words = frozenset({"baker"})
+    vs = variants([Person(id=1, familyname="Baker", givenname="Anneliese")], words)
+    m = match("The Bakers rack is warm.", vs, words)
+    assert m.replaced == ()
+    assert [(s.text, s.reason) for s in m.hints] == [("Bakers", "ambiguous-word")]
+
+
+def test_without_the_word_list_the_same_hit_is_replaced(directory):
+    m = match("Peter checked the cooling.", variants([directory.get(PIETER)], NO_WORDS), NO_WORDS)
+    assert [(s.text, s.reason) for s in m.replaced] == [("Peter", "fuzzy")]
+    assert m.hints == ()
