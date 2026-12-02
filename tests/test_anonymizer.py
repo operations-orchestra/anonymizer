@@ -221,3 +221,54 @@ def test_audit_leaves_out_records_held_back(directory, shifts, tmp_path):
     path = anon.audit([record("Smith", native_id="1"), record("ok", native_id="2")], tmp_path / "audit")
     assert [l for l in path.read_text().splitlines() if '"native_id": "2"' in l]
     assert len(path.read_text().splitlines()) == 1
+
+
+# --- box 8: synthetic records end to end, with the default word lists, and the counts ---
+
+def test_synthetic_records_end_to_end(directory, shifts, tmp_path):
+    import json
+    from anonymizer.audit import score
+    anon = Pass1Anonymizer(directory, shifts)                     # stub Pass 2, tracked word lists
+    records = [
+        record("Jane Doe and Li Hua Yu checked HBP02; cc jdoe@example.org.", native_id="1",
+               author="jdoe", fields={"shifter": "Li Hua Yu", "runs": [1, 2]}),
+        record("Called Mark about the tracker. Mohammad's plots look fine.", native_id="2",
+               t_event=EVENING, t_recorded=EVENING, author="Mark Ellis"),
+        record("The tracker tripped. Mark the run bad.", native_id="3",
+               t_event=EVENING, t_recorded=EVENING, source="downtime"),
+        record("Pieter van der Berg took over from Li Hua Yu.", native_id="4",
+               t_event=int(datetime(2040, 3, 2, 8, 0, tzinfo=ZURICH).timestamp()),
+               t_recorded=int(datetime(2040, 3, 2, 8, 0, tzinfo=ZURICH).timestamp())),
+        record("Jane Doe paged nobody.", native_id="5", t_event=GAP, t_recorded=GAP, source="downtime"),
+    ]
+    out = [anon.anonymize(r) for r in records]
+
+    assert out[0].record.text == "[DQM shifter/DCS shifter] and [HCAL DOC] checked HBP02; cc [email]."
+    assert out[0].record.fields == {"shifter": "[HCAL DOC]", "runs": [1, 2]}
+    assert (out[0].author_role, out[0].replaced, out[0].removed) == ("DQM shifter/DCS shifter", 3, 1)
+
+    assert out[1].record.text == "Called [Shift leader] about the tracker. [DQM shifter]'s plots look fine."
+    assert (out[1].author_role, out[1].replaced, out[1].removed) == ("Shift leader", 2, 0)
+
+    assert out[2].record.text == "The tracker tripped. Mark the run bad."   # a hint, left to Pass 2
+    assert (out[2].replaced, out[2].removed) == (0, 0)
+
+    assert out[3].record.text == "[DQM shifter] took over from [Run coordinator]."
+    assert out[3].replaced == 2
+
+    assert out[4].record.text == "Jane Doe paged nobody."                   # nobody on shift
+    assert (out[4].author_role, out[4].replaced, out[4].removed) == (None, 0, 0)
+
+    assert all(a.record.author is None and a.found_by_model == 0 for a in out)
+
+    # Q20: marks written as the generator will write them, then scored unchanged.
+    path = anon.audit(records, tmp_path / "audit", n=200, seed=0)
+    marks = {"1": ["Jane Doe", "Li Hua Yu"], "2": ["Mark", "Mohammad"], "3": ["Mark"],
+             "4": ["Pieter van der Berg", "Li Hua Yu"], "5": ["Jane Doe"]}
+    entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+    for e in entries:
+        e["marked"] = marks[e["native_id"]]
+    path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    s = score(tmp_path / "audit")
+    assert (s.records, s.marked, s.covered) == (5, 8, 6)                     # Mark in 3, Jane Doe in 5 missed
+    assert (s.replacements, s.wrong) == (7, 0)                         # 6 names and 1 e-mail, text only
