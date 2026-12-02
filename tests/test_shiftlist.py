@@ -71,3 +71,63 @@ def test_files_are_ordered_by_start_then_path(tmp_path, people):
     write(tmp_path, "a.yaml", shift("2040-03-01T14:00", "2040-03-01T22:00"))
     write(tmp_path, "c.yaml", shift("2040-03-01T07:00", "2040-03-01T09:00"))
     assert [s.path.name for s in ShiftList.load(people, tmp_path).shifts] == ["b.yaml", "c.yaml", "a.yaml"]
+
+
+# --- Box 2: validation; any error stops start-up and names the file and line ---------------
+
+def test_a_valid_file_gives_its_timezone_and_crew(tmp_path, people):
+    write(tmp_path, "a.yaml", shift(crew=(
+        "  - roles: [DQM shifter, DCS shifter]\n    people: [123456]\n"
+        "  - roles: [HCAL DOC]\n    people: [234567, 345678]\n")))
+    (s,) = ShiftList.load(people, tmp_path).shifts
+    assert s.timezone == "Europe/Zurich"
+    assert [(p.roles, p.people) for p in s.crew] == [
+        (("DQM shifter", "DCS shifter"), (JANE,)), (("HCAL DOC",), (LIHUA, MO))]
+
+
+POSTING = "  - roles: [DQM shifter]\n    people: [123456]\n"
+
+INVALID = {  # name: (file text, expected line, expected words in the message)
+    "not a mapping": ("- just\n- a list\n", 1, "must be a mapping"),
+    "empty file": ("", 1, "must be a mapping"),
+    "missing start": ("end: 2040-03-01T15:00\ntimezone: UTC\ncrew:\n" + POSTING, 1, "missing field 'start'"),
+    "missing end": ("start: 2040-03-01T07:00\ntimezone: UTC\ncrew:\n" + POSTING, 1, "missing field 'end'"),
+    "missing timezone": ("start: 2040-03-01T07:00\nend: 2040-03-01T15:00\ncrew:\n" + POSTING, 1, "missing field 'timezone'"),
+    "missing crew": ("start: 2040-03-01T07:00\nend: 2040-03-01T15:00\ntimezone: UTC\n", 1, "missing field 'crew'"),
+    "unknown field": (shift() + "notes: hi\n", 7, "unknown field 'notes'"),
+    "duplicate field": (shift() + "timezone: UTC\n", 7, "duplicate field 'timezone'"),
+    "unknown timezone": (shift(tz="Mars/Olympus_Mons"), 3, "not a valid IANA time zone"),
+    "timezone path": (shift(tz="../../etc/passwd"), 3, "not a valid IANA time zone"),
+    "timezone not a string": (shift(tz="5"), 3, "not a valid IANA time zone"),
+    "start not a time": (shift(start="tomorrow"), 1, "not an ISO 8601 local time"),
+    "end with an offset": (shift(end="2040-03-01T15:00+01:00"), 2, "no UTC offset"),
+    "start equals end": (shift(end="2040-03-01T07:00"), 2, "start must be before end"),
+    "end before start": (shift(end="2040-03-01T06:00"), 2, "start must be before end"),
+    "empty crew": (shift(crew="  []\n"), 5, "crew is empty"),
+    "crew not a list": (shift(crew="  roles: [x]\n"), 5, "crew must be a list"),
+    "posting not a mapping": (shift(crew="  - DQM shifter\n"), 5, "posting must be a mapping"),
+    "posting without roles": (shift(crew="  - people: [123456]\n"), 5, "missing field 'roles'"),
+    "posting without people": (shift(crew="  - roles: [DQM shifter]\n"), 5, "missing field 'people'"),
+    "empty roles": (shift(crew="  - roles: []\n    people: [123456]\n"), 5, "roles is empty"),
+    "empty people": (shift(crew="  - roles: [DQM shifter]\n    people: []\n"), 6, "people is empty"),
+    "roles not a list": (shift(crew="  - roles: DQM shifter\n    people: [123456]\n"), 5, "roles must be a list"),
+    "blank role": (shift(crew="  - roles: ['  ']\n    people: [123456]\n"), 5, "role must be a non-empty string"),
+    "unknown posting field": (shift(crew=POSTING + "    note: x\n"), 7, "unknown field 'note'"),
+    "id not an integer": (shift(crew="  - roles: [DQM shifter]\n    people: [jdoe]\n"), 6, "must be an integer"),
+    "unknown id": (shift(crew="  - roles: [DQM shifter]\n    people: [123456, 999999]\n"), 6,
+                   "id 999999 is not in the people directory"),
+    "invalid YAML": (shift() + "  - roles: [oops\n", 8, "invalid YAML"),
+}
+
+
+@pytest.mark.parametrize("name", INVALID)
+def test_invalid_file_stops_start_up_and_names_file_and_line(tmp_path, people, name):
+    text, line, words = INVALID[name]
+    good = write(tmp_path, "a_good.yaml", shift())
+    bad = write(tmp_path, "b_bad.yaml", text)
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, tmp_path)
+    assert (err.value.path, err.value.line) == (bad, line), str(err.value)
+    assert words in err.value.message
+    assert str(err.value).startswith(f"{bad}:{line}: ")
+    assert good.exists()
