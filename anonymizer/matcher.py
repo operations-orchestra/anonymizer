@@ -60,7 +60,7 @@ from anonymizer.types import Span
 from anonymizer.variants import Variant
 from anonymizer.wordlists import common_words
 
-__all__ = ["Matches", "match", "possessive", "role_token"]
+__all__ = ["Matches", "match", "possessive", "role_token", "shared_roles"]
 
 
 @dataclass(frozen=True)
@@ -285,12 +285,18 @@ def possessive(text: str, span: Span) -> str:
     return ""
 
 
-def role_token(person_ids: Iterable[int], roles: Mapping[int, tuple[str, ...]]) -> str:
-    """The token for a span of ``person_ids``, given everyone's roles on shift (``on_shift``):
-    the roles they all hold, in the first person's order and joined with ``/`` (Q6, Q21), or
-    ``[person]`` when they share none, or when one of them is not on shift."""
+def shared_roles(person_ids: Iterable[int], roles: Mapping[int, tuple[str, ...]]) -> tuple[str, ...]:
+    """The roles every one of ``person_ids`` holds, given everyone's roles on shift (``on_shift``),
+    in the first person's order (Q6). Empty when they share none, when one of them is not on
+    shift, or when there are no ids."""
     held = [roles.get(i, ()) for i in person_ids]
     if not held or not all(held):
-        return "[person]"
-    shared = [r for r in held[0] if all(r in h for h in held[1:])]
+        return ()
+    return tuple(r for r in held[0] if all(r in h for h in held[1:]))
+
+
+def role_token(person_ids: Iterable[int], roles: Mapping[int, tuple[str, ...]]) -> str:
+    """The token for a span of ``person_ids``: their shared roles joined with ``/`` (Q6, Q21),
+    or ``[person]`` when there are none (``shared_roles``)."""
+    shared = shared_roles(person_ids, roles)
     return f"[{'/'.join(shared)}]" if shared else "[person]"

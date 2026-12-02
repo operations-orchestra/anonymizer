@@ -15,16 +15,27 @@ after a final s) becomes ``'s`` after the token, keeping its apostrophe: Ellis' 
 
 ``rewrite_fields`` passes every string value in a record's ``fields`` through the same rewriting,
 in nested dicts, lists and tuples too (Q12). Keys are never scanned; other values are kept.
+
+The author (``strip_author``) is set to ``None``; ``author_role`` is the roles at ``t_recorded``
+of the person the author field names, joined with ``/`` (Q21). The author field names a person by
+definition, so it is compared whole and exactly with the variants of the people on shift (folded,
+or as written for a short form): no fuzzy matching and no position rule. An author who is no
+one on shift, or several people with no role in common, gets ``None``.
 """
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import replace
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Optional
 
-from anonymizer.matcher import Matches, possessive, role_token
+from adapters.base import RawRecord
+
+from anonymizer.matcher import Matches, possessive, role_token, shared_roles
+from anonymizer.normalise import normalise
 from anonymizer.types import Pass1Result, Span
+from anonymizer.variants import Variant
 
-__all__ = ["pass1", "pass2", "rewrite_fields"]
+__all__ = ["author_role", "pass1", "pass2", "rewrite_fields", "strip_author"]
 
 Roles = Mapping[int, tuple[str, ...]]
 
@@ -94,3 +105,19 @@ def rewrite_fields(value: Any, rewrite: Callable[[str], str]) -> Any:
     if isinstance(value, (list, tuple)):
         return type(value)(rewrite_fields(v, rewrite) for v in value)
     return value
+
+
+def author_role(author: Optional[str], roles: Roles, variants: Iterable[Variant]) -> Optional[str]:
+    """The roles of the person ``author`` names, joined with ``/``; ``None`` if no one on shift.
+    ``roles`` is ``on_shift(t_recorded)`` and ``variants`` the variants of those people."""
+    written = (author or "").strip()
+    if not written:
+        return None
+    folded = normalise(written).text.strip()
+    ids = sorted({v.person_id for v in variants if v.form == (written if v.short else folded)})
+    return "/".join(shared_roles(ids, roles)) or None
+
+
+def strip_author(record: RawRecord, roles: Roles, variants: Iterable[Variant]) -> tuple[RawRecord, Optional[str]]:
+    """A copy of ``record`` with no author, and the author's role (``author_role``)."""
+    return dataclasses.replace(record, author=None), author_role(record.author, roles, variants)

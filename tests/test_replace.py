@@ -5,9 +5,11 @@ here. Roles are given as ``on_shift`` would return them. The word list is passed
 """
 import pytest
 
+from adapters.base import RawRecord
+
 from anonymizer.matcher import Matches, match
 from anonymizer.people import Person, YamlPeopleDirectory
-from anonymizer.replace import pass1, pass2, rewrite_fields
+from anonymizer.replace import author_role, pass1, pass2, rewrite_fields, strip_author
 from anonymizer.types import Span
 from anonymizer.variants import variants
 
@@ -168,3 +170,50 @@ def test_the_fields_are_not_changed_in_place(on_shift):
     fields = {"crew": ["Jane Doe"]}
     rewrite_fields(fields, lambda t: run(t, on_shift).text)
     assert fields == {"crew": ["Jane Doe"]}
+
+
+# --- box 5: author → None, with author_role from on_shift(t_recorded) ------------------------
+
+@pytest.mark.parametrize("author, role", [
+    ("Jane Doe", "HCAL DOC"),
+    ("  doe, jane ", "HCAL DOC"),                     # folded and stripped
+    ("mhaddad", "DQM shifter/DCS shifter"),           # a login; several roles joined (Q21)
+    ("jdoe@example.org", "HCAL DOC"),                  # an e-mail
+    ("Yu", "DQM shifter"),                             # a short name, as the directory writes it
+])
+def test_the_author_role(on_shift, author, role):
+    assert author_role(author, ROLES, on_shift) == role
+
+
+@pytest.mark.parametrize("author", [None, "", "Ola Nordmann", "Jane Doe and Mo", "Hadad", "yu"])
+def test_an_author_that_is_no_one_on_shift_has_no_role(on_shift, author):
+    # Unknown, two people, a misspelling (no fuzzy matching here), a short name in the wrong case.
+    assert author_role(author, ROLES, on_shift) is None
+
+
+def test_an_author_not_on_shift_has_no_role(on_shift):
+    roles = {i: r for i, r in ROLES.items() if i != JANE}
+    assert author_role("Jane Doe", roles, on_shift) is None
+
+
+def test_a_common_word_author_is_still_the_person(directory):
+    words = frozenset({"mark"})
+    vs = variants([directory.get(MARK)], words)
+    assert author_role("Mark", ROLES, vs) == "Tracker DOC"
+
+
+def test_a_shared_name_author_gets_the_shared_roles(directory):
+    jane2 = Person(id=31, familyname="Ito", givenname="Jane")
+    vs = variants([directory.get(JANE), jane2], NO_WORDS)
+    assert author_role("Jane", {JANE: ("HCAL DOC", "DQM shifter"), 31: ("DQM shifter",)}, vs) == "DQM shifter"
+    assert author_role("Jane", {JANE: ("HCAL DOC",), 31: ("DQM shifter",)}, vs) is None
+
+
+def test_strip_author(on_shift):
+    rec = RawRecord(source="elog", native_id="4711", t_event=10, t_recorded=20,
+                    text="HB fine.", author="Jane Doe", fields={"k": "v"})
+    out, role = strip_author(rec, ROLES, on_shift)
+    assert role == "HCAL DOC"
+    assert out.author is None
+    assert (out.text, out.fields, out.native_id) == ("HB fine.", {"k": "v"}, "4711")
+    assert rec.author == "Jane Doe"
