@@ -5,6 +5,7 @@ files written to ``tmp_path``. ``$ORCHESTRA_SHIFTLIST`` is cleared by ``conftest
 only ever pointed at ``tmp_path`` here.
 """
 import textwrap
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -337,3 +338,40 @@ def test_one_invalid_file_among_valid_ones_stops_start_up(tmp_path, people, fixt
     write(tmp_path / "list", "2040-03-03_morning.yaml", shift(crew=crew((["DQM shifter"], [999999]))))
     with pytest.raises(ShiftFileError, match="2040-03-03_morning.yaml:6: id 999999"):
         ShiftList.load(people, tmp_path / "list")
+
+
+# === Step 13: on-call experts ===============================================================
+# On-call files use the shift-file format with week-long windows (Q23), in $ORCHESTRA_ONCALL.
+
+INGRID = 678901                                   # on call, never on shift
+WEEK = timedelta(days=7)
+
+
+# --- Box 6: the tracked synthetic oncall.example/ -------------------------------------------
+
+@pytest.fixture(scope="module")
+def oncall_files(people, fixture_path):
+    # Read in the shift-file format: the same parser serves both folders (Q23).
+    return ShiftList.load(people, fixture_path("oncall.example")).shifts
+
+
+def test_the_oncall_example_has_week_long_windows(oncall_files):
+    # Local windows: the last week crosses the change to summer time (2040-03-25), so it is
+    # an hour shorter in UTC.
+    assert oncall_files and all(s.end - s.start == WEEK for s in oncall_files)
+
+
+def test_oncall_roles_say_on_call_by_convention(oncall_files):
+    assert {r for s in oncall_files for p in s.crew for r in p.roles} == {"HCAL on-call"}
+
+
+def test_the_oncall_example_has_a_week_boundary_hand_over_and_a_gap(oncall_files):
+    pairs = list(zip(oncall_files, oncall_files[1:]))
+    assert any(a.t_end == b.t_start for a, b in pairs), "no hand-over at a week boundary"
+    assert any(a.t_end < b.t_start for a, b in pairs), "no gap with nobody on call"
+
+
+def test_one_person_is_on_call_but_never_on_shift(oncall_files, example, people):
+    on_call = {pid for s in oncall_files for p in s.crew for pid in p.people}
+    on_shift = {pid for s in example.shifts for p in s.crew for pid in p.people}
+    assert INGRID in on_call - on_shift and INGRID in people.ids()

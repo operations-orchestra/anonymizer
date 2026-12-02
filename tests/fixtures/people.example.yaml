@@ -29,3 +29,8 @@
   givenname: Mark
   emails: [mark.ellis@example.org]
   logins: [mellis]
+678901:                                # on call as an expert, never on shift
+  familyname: Solberg
+  givenname: Ingrid
+  emails: [ingrid.solberg@example.org]
+  logins: [isolberg]

@@ -1,0 +1,9 @@
+# Synthetic on-call week for the tests and toy experiments: every person is invented (ids from
+# people.example.yaml). The real on-call list ($ORCHESTRA_ONCALL) is never committed.
+# Starts the instant the week before ends: the hand-over (closed intervals, both on call).
+start: 2040-03-05T09:00
+end:   2040-03-12T09:00
+timezone: Europe/Zurich
+crew:
+  - roles:  [HCAL on-call]
+    people: [456789]                   # Pieter van der Berg
