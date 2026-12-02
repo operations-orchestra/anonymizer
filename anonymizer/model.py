@@ -21,3 +21,10 @@ class SpanModel(Protocol):
         the record is then held back (Q16).
         """
         ...
+
+
+class StubModel:
+    """Finds nothing. Stands in for the model until the team chooses one (design, open section)."""
+
+    def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
+        return []

@@ -7,7 +7,7 @@ import inspect
 
 import pytest
 
-from anonymizer.model import SpanModel
+from anonymizer.model import SpanModel, StubModel
 from anonymizer.types import Pass1Result, Span
 
 TEXT = "Called [HCAL DOC] about HBP02; Mark said fine."
@@ -38,3 +38,13 @@ def test_find_takes_the_rewritten_text_and_the_hints():
 def test_spans_index_the_text_the_model_read():
     (s,) = FindsMark().find(RESULT.text, RESULT.hints)
     assert RESULT.text[s.start:s.end] == s.text
+
+
+# --- box 2: StubModel finds nothing ---
+
+def test_the_stub_is_a_span_model():
+    assert isinstance(StubModel(), SpanModel)
+
+
+def test_the_stub_finds_nothing():
+    assert StubModel().find(RESULT.text, RESULT.hints) == []
