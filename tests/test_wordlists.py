@@ -68,3 +68,14 @@ def test_default_lists_are_the_tracked_files():
     assert {"hcal", "he", "doc", "mark", "cafe"} <= words
     assert all(normalise(word).text == word for word in words)
     assert common_words() is words
+
+
+def test_jargon_has_the_cms_workbook_glossary_terms():
+    entries = set(_entries(DATA / "jargon.txt"))
+    assert {"CMSSW", "CRAB", "PhEDEx", "XDAQ", "MadGraph", "HGCAL", "CRUZET", "Tier0", "IGUANA", "PYTHIA"} <= entries
+
+
+def test_jargon_leaves_out_glossary_terms_that_are_given_names():
+    # Held back on purpose: matching these as jargon would weaken matching of people with that name.
+    entries = {entry.casefold() for entry in _entries(DATA / "jargon.txt")}
+    assert not {"victor", "alice", "ann", "rob", "susy", "ping", "roi", "bran", "bu", "fu", "mao"} & entries
