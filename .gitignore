@@ -6,3 +6,11 @@ indico_downloads/
 # OS and editor clutter.
 .DS_Store
 *~
+
+# Real personal data (operations-orchestra/CLAUDE.md, "Personal data: hard rules"):
+# the shift list, the people directory and its overlay, and the audit sample are
+# never committed. Only synthetic *.example files are tracked.
+shiftlist/
+people.yaml
+people.overlay.yaml
+audit/
