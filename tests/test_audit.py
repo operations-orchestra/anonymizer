@@ -192,3 +192,18 @@ def test_the_printed_score_holds_only_aggregates(tmp_path):
     assert "over-redaction 0.000 (0/1 replacements)" in out
     assert "Jane" not in out and "Mark" not in out and "paged" not in out
     assert isinstance(s, AuditScore)
+
+
+# --- box 7: the file export writes is the file score reads, once reviewers have marked it ---
+
+def test_export_then_hand_marks_then_score(tmp_path):
+    s = [traced("elog", 1, text="Called Jane Doe and Smith.", anonymized_text="Called [HCAL DOC] and Smith.",
+                replaced=[(7, 15)]),
+         traced("elog", 2, text="Will check HB.", anonymized_text="[person] check HB.", replaced=[(0, 4)])]
+    path = export(s, tmp_path / "audit")
+    entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+    entries[0]["marked"] = ["Jane Doe", "Smith"]           # a reviewer finds Smith, missed
+    entries[1]["wrongly_replaced"] = ["Will"]              # and a word wrongly replaced
+    path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+    result = score(tmp_path / "audit")
+    assert (result.records, result.recall, result.over_redaction) == (2, 0.5, 0.5)
