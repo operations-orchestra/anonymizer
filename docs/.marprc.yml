@@ -1,0 +1,3 @@
+# Marp CLI settings for slides.md: the deck uses a little inline HTML (captions, coloured labels).
+html: true
+allowLocalFiles: true
