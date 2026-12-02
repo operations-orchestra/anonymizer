@@ -1,7 +1,10 @@
 """Types shared by Pass 1 and Pass 2 (dev-plan Q8).
 
-Every offset indexes the record's original text, never Pass 1's rewritten text, so spans from
-both passes can be merged and applied right to left on the original (dev-plan step 8).
+Two texts, two coordinate systems (dev-plan Q22). Pass 1 rewrites the original text; Pass 2
+reads only that rewritten text, so names Pass 1 replaced never reach the model.
+
+- ``Pass1Result.replaced`` indexes the **original** text: Pass 1 applied them to it.
+- ``Pass1Result.hints`` and Pass 2's spans index the **rewritten** text, ``Pass1Result.text``.
 """
 from __future__ import annotations
 
@@ -27,9 +30,9 @@ REASONS: frozenset[str] = frozenset({
 class Span:
     """A substring of the original text that names a person, or might."""
 
-    start: int                         # offset in the original text, inclusive
-    end: int                           # offset in the original text, exclusive
-    text: str                          # original[start:end]
+    start: int                         # offset in the text it was found in, inclusive
+    end: int                           # offset in that text, exclusive
+    text: str                          # that text[start:end]
     kind: Kind                         # name, initials, email or login
     reason: str                        # why it matched; one of REASONS
     person_ids: tuple[str, ...] = ()   # directory ids it may belong to; empty when unknown
@@ -46,11 +49,11 @@ class Span:
 
 @dataclass(frozen=True)
 class Pass1Result:
-    """What Pass 1 hands to Pass 2 and to the replacement step (Q8)."""
+    """What Pass 1 hands to Pass 2 (Q8, Q22). Pass 2 reads ``text``, never the original."""
 
-    text: str                          # the text with every replaced span rewritten
-    replaced: tuple[Span, ...]         # spans Pass 1 replaced, in the original text
-    hints: tuple[Span, ...]            # uncertain spans left for Pass 2, in the original text
+    text: str                          # the original text with every replaced span rewritten
+    replaced: tuple[Span, ...]         # spans Pass 1 replaced, offsets in the original text
+    hints: tuple[Span, ...]            # uncertain spans left for Pass 2, offsets in ``text``
 
     def __post_init__(self) -> None:
         for name in ("replaced", "hints"):
@@ -58,3 +61,6 @@ class Pass1Result:
             if not all(isinstance(s, Span) for s in spans):
                 raise TypeError(f"Pass1Result.{name} must hold only Span objects")
             object.__setattr__(self, name, spans)
+        for h in self.hints:
+            if self.text[h.start:h.end] != h.text:
+                raise ValueError(f"hint {h.text!r} at [{h.start}, {h.end}) does not fit the rewritten text")

@@ -154,3 +154,19 @@ def test_example_output_keeps_no_address():
     inp = _call_kwargs(anonymizer.EXAMPLE["input"])
     out = _call_kwargs(anonymizer.EXAMPLE["output"])
     assert "@" in inp["text"] and "@" not in out["text"] and "[email]" in out["text"]
+
+
+# --- Pass 2 reads the rewritten text (Q22) ------------------------------------------------
+
+
+def test_pass1_hints_index_the_rewritten_text():
+    text = "Called [HCAL DOC] about it. Mark the run bad."
+    hint = Span(start=28, end=32, text="Mark", kind="name", reason="common-word", person_ids=("p002",))
+    assert Pass1Result(text=text, replaced=[_span()], hints=[hint]).hints == (hint,)
+
+
+def test_pass1_rejects_a_hint_that_does_not_fit_the_rewritten_text():
+    # The same hint at its offset in the original "Called Jane D. about it. Mark the run bad."
+    hint = Span(start=25, end=29, text="Mark", kind="name", reason="common-word")
+    with pytest.raises(ValueError, match="rewritten text"):
+        Pass1Result(text="Called [HCAL DOC] about it. Mark the run bad.", replaced=[], hints=[hint])
