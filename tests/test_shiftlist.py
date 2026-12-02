@@ -221,3 +221,28 @@ def test_a_person_in_two_postings_of_one_shift_gets_both(tmp_path, people):
     write(tmp_path, "a.yaml", shift(crew=crew((["DQM shifter"], [JANE]), (["DCS shifter", "DQM shifter"], [JANE]))))
     assert ShiftList.load(people, tmp_path).on_shift(utc("2040-03-01T10:00")) == {
         JANE: ("DQM shifter", "DCS shifter")}
+
+
+# --- Box 5: on_shift_any(*ts), the union over several instants (Q1, Q6) --------------------
+
+def test_on_shift_any_unites_the_people_at_each_instant(handover):
+    t_event, t_recorded = utc("2040-03-01T07:00"), utc("2040-03-01T20:00")  # morning only, evening only
+    assert handover.on_shift_any(t_event, t_recorded) == {
+        JANE: ("DQM shifter", "DCS shifter", "Shift leader"), LIHUA: ("HCAL DOC",),
+        MARK: ("Shift leader",), MO: ("DQM shifter",)}
+
+
+def test_on_shift_any_keeps_the_order_of_the_instants(handover):
+    t_event, t_recorded = utc("2040-03-01T20:00"), utc("2040-03-01T07:00")
+    on = handover.on_shift_any(t_event, t_recorded)
+    assert list(on) == [JANE, MARK, MO, LIHUA]
+    assert on[JANE] == ("Shift leader", "DQM shifter", "DCS shifter")
+
+
+def test_on_shift_any_of_one_instant_is_on_shift(handover):
+    t = utc("2040-03-01T13:30")
+    assert handover.on_shift_any(t) == handover.on_shift(t)
+
+
+def test_on_shift_any_of_no_instants_is_empty(handover):
+    assert handover.on_shift_any() == {}

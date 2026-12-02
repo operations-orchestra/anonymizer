@@ -195,3 +195,13 @@ class ShiftList:
                         held = roles.setdefault(pid, [])
                         held.extend(r for r in posting.roles if r not in held)
         return {pid: tuple(r) for pid, r in roles.items()}
+
+    def on_shift_any(self, *ts: int) -> dict[int, tuple[str, ...]]:
+        """Everyone on shift at any of the instants ``ts`` (Q1: ``t_event`` and ``t_recorded``),
+        each with the union of their roles (Q6). Instants are taken in the order given."""
+        roles: dict[int, list[str]] = {}
+        for t in ts:
+            for pid, held_at_t in self.on_shift(t).items():
+                held = roles.setdefault(pid, [])
+                held.extend(r for r in held_at_t if r not in held)
+        return {pid: tuple(r) for pid, r in roles.items()}
