@@ -12,6 +12,11 @@ spaces (Chinese, Japanese) have no word boundaries, so a name there matches insi
 
 Short forms (3 characters or fewer: Yu, Mo, JD) are matched in the original text instead, whole
 word and with the directory's capitalisation, so "yu" or "Yuval" never match Yu.
+
+Misspellings are matched per token (a run of letters and digits in the folded text) against the
+variants marked ``fuzzy_ok`` (single given or family tokens of 5 or more characters, Q4), with
+the Damerau-Levenshtein distance: at most 1 for a name of 5-7 characters, 2 for 8 or more. A
+span that is an exact match for anyone is never reported as fuzzy.
 """
 from __future__ import annotations
 
@@ -19,6 +24,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
+
+from rapidfuzz.distance import DamerauLevenshtein
 
 from anonymizer.normalise import normalise
 from anonymizer.types import Span
@@ -82,6 +89,27 @@ def _short(text: str, vs: list[Variant]):
         yield m.start(), m.end(), by_form[m.group()]
 
 
+_TOKEN = re.compile(r"[^\W_]+")
+_FUZZY_LONG = 8  # a name this long or longer may be 2 edits away; a shorter one, 1
+
+
+def _limit(form: str) -> int:
+    return 2 if len(form) >= _FUZZY_LONG else 1
+
+
+def _fuzzy(folded: str, vs: list[Variant]):
+    """(start, end, variants) of every token of ``folded`` within the limit of a fuzzy variant."""
+    for tok in _TOKEN.finditer(folded):
+        hits = []
+        for v in vs:
+            limit = _limit(v.form)
+            if abs(len(tok.group()) - len(v.form)) <= limit and \
+                    0 < DamerauLevenshtein.distance(tok.group(), v.form, score_cutoff=limit) <= limit:
+                hits.append(v)
+        if hits:
+            yield tok.start(), tok.end(), hits
+
+
 def _span(text: str, start: int, end: int, vs: list[Variant], reason: str) -> Span:
     ids = tuple(sorted({v.person_id for v in vs}))
     return Span(start, end, text[start:end], vs[0].kind, reason, ids)
@@ -99,6 +127,10 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         found.setdefault((*norm.to_original(i, j), "exact"), []).extend(vs)
     for a, b, vs in _short(text, [v for v in variants if v.short]):
         found.setdefault((a, b, "short"), []).extend(vs)
+    for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
+        a, b = norm.to_original(i, j)
+        if (a, b, "exact") not in found and (a, b, "short") not in found:
+            found.setdefault((a, b, "fuzzy"), []).extend(vs)
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     replaced = [s for s in spans if not any(_inside(s, o) for o in spans if o is not s)]
     return Matches(tuple(sorted(replaced, key=lambda s: (s.start, s.end))), ())

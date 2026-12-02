@@ -103,3 +103,35 @@ def test_short_names_match_whole_words_only(on_shift):
 def test_a_short_name_inside_a_full_name_is_not_matched_twice(on_shift):
     m = match("Li Hua Yu", on_shift, NO_WORDS)
     assert texts(m) == ["Li Hua Yu"]
+
+
+# --- box 3: per-token fuzzy matching, Damerau-Levenshtein ≤ 1 (5-7 chars), ≤ 2 (8 or more) ---
+
+@pytest.mark.parametrize("typo, who", [
+    ("Hadad", MOHAMMAD),      # haddad (6): one deletion
+    ("Hdadad", MOHAMMAD),     # haddad (6): one transposition
+    ("Pieterr", PIETER),      # pieter (6): one insertion
+    ("Elis", MARK),           # ellis (5): one deletion
+    ("Mohamed", MOHAMMAD),    # mohammad (8): two edits
+    ("Mohhammadd", MOHAMMAD), # mohammad (8): two insertions
+])
+def test_misspellings_within_the_limit(on_shift, typo, who):
+    m = match(f"Paged {typo} at noon.", on_shift, NO_WORDS)
+    assert [(s.text, s.person_ids, s.reason) for s in m.replaced] == [(typo, (who,), "fuzzy")]
+
+
+@pytest.mark.parametrize("typo", [
+    "Hadxyd",     # haddad (6): two edits, over the limit of 1
+    "Mxhxmmxd",   # mohammad (8): three edits
+    "Marc",       # mark (4): too short to match fuzzily
+    "Ji",         # li (short): never fuzzy
+    "lhyu",       # lyu: logins are exact only
+])
+def test_misspellings_over_the_limit_or_not_fuzzy(on_shift, typo):
+    m = match(f"Paged {typo} at noon.", on_shift, NO_WORDS)
+    assert m.replaced == ()
+
+
+def test_an_exact_spelling_is_not_reported_as_fuzzy(on_shift):
+    m = match("Muhamad and Mohammad", on_shift, NO_WORDS)
+    assert [s.reason for s in m.replaced] == ["exact", "exact"]
