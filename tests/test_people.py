@@ -6,7 +6,7 @@ import dataclasses
 
 import pytest
 
-from anonymizer.people import Person
+from anonymizer.people import PeopleDirectory, Person
 
 
 # --- Person ------------------------------------------------------------------------------
@@ -43,3 +43,29 @@ def test_person_rejects_bad_values(kw):
     args.update(kw)
     with pytest.raises((TypeError, ValueError)):
         Person(**args)
+
+
+# --- PeopleDirectory protocol (Q13) ------------------------------------------------------
+
+class _ListDirectory:
+    def __init__(self, *people):
+        self._people = {p.id: p for p in people}
+
+    def get(self, id):
+        return self._people[id]
+
+    def ids(self):
+        return frozenset(self._people)
+
+    def refresh(self):
+        pass
+
+
+def test_any_class_with_get_ids_refresh_is_a_directory():
+    assert isinstance(_ListDirectory(), PeopleDirectory)
+
+
+@pytest.mark.parametrize("missing", ["get", "ids", "refresh"])
+def test_a_class_missing_a_method_is_not_a_directory(missing):
+    cls = type("Partial", (), {m: (lambda self, *a: None) for m in {"get", "ids", "refresh"} - {missing}})
+    assert not isinstance(cls(), PeopleDirectory)
