@@ -79,6 +79,14 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
             add(word)
     for f in families | family_parts(person.familyname):
         add(f)
+    for nick in person.nicknames:
+        for n in variant_forms(nick):
+            add(n)
+            for f in families:
+                add(f"{n} {f}")
+    for name in person.spellings + person.aliases:
+        for n in variant_forms(name):
+            add(n)
     return frozenset(Variant(form, kind, person.id) for form, kind in found)
 
 

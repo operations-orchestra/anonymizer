@@ -93,3 +93,22 @@ def test_each_family_part_alone():
 
 def test_transliterated_family_name_alone():
     assert {"muller", "mueller"} <= forms(Person(id=6, familyname="Müller", givenname="Anna"))
+
+
+# --- box 1d: nickname plus family name, nicknames, spellings, aliases ------------------------
+
+def test_nickname_plus_family_name_and_nickname_alone(directory):
+    assert {"helen yu", "helen"} <= forms(directory.get(234567))
+
+
+def test_aliases(directory):
+    assert "余丽华" in forms(directory.get(234567))
+
+
+def test_spellings(directory):
+    assert {"muhammad", "muhamad", "mohammed"} <= forms(directory.get(345678))
+
+
+def test_overlay_entries_are_folded():
+    p = Person(id=7, familyname="Novak", givenname="Zoe", nicknames=("Zoë",), spellings=("NOWAK",))
+    assert {"zoe novak", "nowak"} <= forms(p)
