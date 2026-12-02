@@ -337,3 +337,66 @@ def test_shared_roles_keep_the_first_persons_order():
 def test_no_one_on_shift_or_no_owner_gives_person():
     assert role_token((11,), {}) == "[person]"
     assert role_token((), {11: ("DQM shifter",)}) == "[person]"
+
+
+# --- box 10: the design's test list, and Mark on shift ---------------------------------------
+
+def test_mohammad_muhammad_muhamad_mo(on_shift):
+    m = match("Mohammad, Muhammad, Muhamad, Mohammed and Mo all mean one person.", on_shift, NO_WORDS)
+    assert spans(m.replaced) == [(n, "exact" if n != "Mo" else "short", (MOHAMMAD,))
+                                 for n in ("Mohammad", "Muhammad", "Muhamad", "Mohammed", "Mo")]
+
+
+def test_li_hua_yu_yu_li_hua_helen_yu_yu(on_shift):
+    m = match("Li Hua Yu; Yu, Li Hua; Helen Yu. Yu signed off.", on_shift, NO_WORDS)
+    assert [(s.text, s.person_ids) for s in m.replaced] == [
+        ("Li Hua Yu", (LI_HUA,)), ("Yu, Li Hua", (LI_HUA,)), ("Helen Yu", (LI_HUA,)), ("Yu", (LI_HUA,))]
+
+
+JARGON = frozenset({"hb", "he", "hf", "ho", "mark"})
+HANA = Person(id=21, familyname="Berg", givenname="Hana")
+HB_NICK = Person(id=22, familyname="Brandt", givenname="Hugo", nicknames=("HB",))
+
+
+def test_hb_and_ho_are_never_generated_initials():
+    m = match("HB turned off the HO; HF is fine.", variants([HANA], JARGON), JARGON)
+    assert m.replaced == () and m.hints == ()
+
+
+def test_hb_as_a_listed_nickname_is_left_to_pass_2():
+    m = match("HB turned off the HO. Asked HB again.", variants([HB_NICK], JARGON), JARGON)
+    assert m.replaced == ()
+    assert spans(m.hints) == [("HB", "common-word", (22,)), ("HB", "common-word", (22,))]
+
+
+def test_two_people_with_the_same_given_name(directory):
+    jane2 = Person(id=31, familyname="Ito", givenname="Jane")
+    vs = variants([directory.get(JANE), jane2], NO_WORDS)
+    m = match("Jane handed over to Jane Ito; Jane Doe was off.", vs, NO_WORDS)
+    assert spans(m.replaced) == [("Jane", "shared-name", (31, JANE)), ("Jane Ito", "exact", (31,)),
+                                 ("Jane Doe", "exact", (JANE,))]
+
+
+def test_misspellings_in_a_sentence(on_shift):
+    m = match("Pietre and Mohamed paged Hadad and Elis.", on_shift, NO_WORDS)
+    assert spans(m.replaced) == [("Pietre", "fuzzy", (PIETER,)), ("Mohamed", "fuzzy", (MOHAMMAD,)),
+                                 ("Hadad", "fuzzy", (MOHAMMAD,)), ("Elis", "fuzzy", (MARK,))]
+
+
+@pytest.fixture(scope="module")
+def mark_on_shift(directory):
+    return variants([directory.get(MARK)], JARGON)
+
+
+@pytest.mark.parametrize("text, replaced, hinted", [
+    ("The tracker tripped. Mark the run bad.", [], ["Mark"]),
+    ("Called Mark about it.", ["Mark"], []),
+    ("MARK\nNothing to report.", [], ["MARK"]),
+    ("Run 3 bad.\nMark checked the HV.", [], ["Mark"]),
+    ("Remember to mark the run bad.", [], []),
+])
+def test_mark_on_shift(mark_on_shift, text, replaced, hinted):
+    m = match(text, mark_on_shift, JARGON)
+    assert texts(m) == replaced
+    assert texts(m, "hints") == hinted
+    assert all(s.person_ids == (MARK,) for s in m.replaced + m.hints)
