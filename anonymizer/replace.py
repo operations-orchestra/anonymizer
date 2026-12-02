@@ -8,8 +8,10 @@ one moves by the change in length of the replacements before it.
 Pass 2 reads only ``Pass1Result.text``, so its spans index that text: ``pass2`` checks that each
 one fits it, clips it to the text outside Pass 1's tokens (``token_stretches``, Q38: a span inside
 a token is dropped, one over a token keeps only its words outside it, as hints do in the matcher),
-merges spans that overlap into one, and writes them right to left. A Pass 2 span
-becomes ``[person]`` unless it carries the ids of someone on shift (design, "Pass 2").
+resolves the hints it overlaps (``resolve_hints``, Q36, Q37: it grows to cover them and takes their
+``person_ids``), merges spans that overlap into one, and writes them right to left. A Pass 2 span
+becomes ``[person]`` unless it carries the ids of someone on shift (design, "Pass 2"). A hint no
+span overlaps is left in the text.
 
 Tokens (design table): a person on shift becomes ``[<role>]``, several roles ``[r1/r2]``, anyone
 else ``[person]``, any e-mail address ``[email]``, any phone number ``[phone]``. A possessive after a span ('s, ’s, or a bare '
@@ -37,8 +39,8 @@ from anonymizer.normalise import normalise
 from anonymizer.types import Pass1Result, Span
 from anonymizer.variants import Variant
 
-__all__ = ["author_role", "clip", "pass1", "pass1_edits", "pass2", "rewrite_fields", "strip_author", "to_original",
-           "token_stretches"]
+__all__ = ["author_role", "clip", "pass1", "pass1_edits", "pass2", "resolve_hints", "rewrite_fields", "strip_author",
+           "to_original", "token_stretches"]
 
 Roles = Mapping[int, tuple[str, ...]]
 
@@ -134,6 +136,22 @@ def clip(spans: Iterable[Span], tokens: Iterable[tuple[int, int]], text: str) ->
     return out
 
 
+def resolve_hints(spans: Iterable[Span], hints: Iterable[Span], text: str) -> list[Span]:
+    """Each of ``spans`` grown to cover every hint it overlaps, with those hints' ``person_ids``
+    added to its own (Q36, Q37), so it gets their role token. A span over no hint is kept as is."""
+    hints = list(hints)
+    out: list[Span] = []
+    for s in spans:
+        over = [h for h in hints if h.start < s.end and s.start < h.end]
+        if not over:
+            out.append(s)
+            continue
+        a, b = min(s.start, *(h.start for h in over)), max(s.end, *(h.end for h in over))
+        ids = tuple(sorted(set(s.person_ids).union(*(h.person_ids for h in over))))
+        out.append(Span(a, b, text[a:b], s.kind, s.reason, ids))
+    return out
+
+
 def _merged(spans: Iterable[Span], text: str) -> tuple[Span, ...]:
     """``spans`` sorted, with overlapping ones merged into their union (all their ids; kind
     ``email`` if any part was one, else ``phone`` if any part was one)."""
@@ -154,8 +172,10 @@ def pass2(result: Pass1Result, spans: Iterable[Span], roles: Roles,
           tokens: Iterable[tuple[int, int]] = ()) -> tuple[str, tuple[Span, ...]]:
     """Pass 2's ``spans`` written into ``result.text`` (Q22), clipped to the text outside
     ``tokens``, Pass 1's tokens in that text (``token_stretches``, Q38). Returns the final text and
-    the spans applied, clipped, and merged where they overlap."""
-    applied = _merged(clip(_fitting(spans, result.text), tokens, result.text), result.text)
+    the spans applied: clipped, grown over the hints they overlap (``resolve_hints``), and merged
+    where they overlap."""
+    clipped = clip(_fitting(spans, result.text), tokens, result.text)
+    applied = _merged(resolve_hints(clipped, result.hints, result.text), result.text)
     return _rewrite(result.text, [_edit(result.text, s, roles) for s in applied]), applied
 
 

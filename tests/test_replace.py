@@ -370,3 +370,47 @@ def test_a_span_clear_of_every_token_is_kept_as_found(on_shift):
     text, applied = pass2(r, [model_span(r.text, "Mr. H.")], ROLES, tokens)
     assert text == "[HCAL DOC] asked [person] about it."
     assert [s.text for s in applied] == ["Mr. H."]
+
+
+# --- step 16, box 2: a hint is resolved only where a model span overlaps it (Q36, Q37) ---------
+
+MARK_HINT = "The tracker tripped. Mark the run bad."   # Mark at a sentence start: a hint
+
+
+@pytest.fixture
+def mark_hint(directory):
+    words = frozenset({"mark"})
+    r = run(MARK_HINT, variants([directory.get(i) for i in ROLES], words), words)
+    assert [(h.text, h.person_ids) for h in r.hints] == [("Mark", (MARK,))]
+    return r
+
+
+def test_a_span_over_a_hint_takes_its_person_and_role(mark_hint):
+    r = mark_hint
+    text, applied = pass2(r, [model_span(r.text, "Mark")], ROLES)
+    assert text == "The tracker tripped. [Tracker DOC] the run bad."
+    assert applied[0].person_ids == (MARK,)
+
+
+def test_a_span_over_part_of_a_hint_covers_the_whole_hint(mark_hint):
+    r = mark_hint
+    text, applied = pass2(r, [model_span(r.text, "Mar")], ROLES)
+    assert text == "The tracker tripped. [Tracker DOC] the run bad."
+    assert [s.text for s in applied] == ["Mark"]
+
+
+def test_a_hint_no_span_overlaps_is_left_alone(mark_hint):
+    r = mark_hint
+    text, applied = pass2(r, [model_span(r.text, "tracker")], ROLES)
+    assert text == "The [person] tripped. Mark the run bad."
+    assert applied[0].person_ids == ()
+
+
+def test_a_span_over_hints_of_two_people_gets_their_shared_roles():
+    from anonymizer.types import Pass1Result
+    text = "Ask Mo Li today."
+    hints = (Span(4, 6, "Mo", "name", "short", (MOHAMMAD,)), Span(7, 9, "Li", "name", "short", (LI_HUA,)))
+    r = Pass1Result(text, (), hints)
+    out, applied = pass2(r, [model_span(text, "Mo Li")], ROLES)
+    assert out == "Ask [DQM shifter] today."
+    assert applied[0].person_ids == (LI_HUA, MOHAMMAD)

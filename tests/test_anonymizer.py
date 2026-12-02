@@ -176,7 +176,7 @@ def test_a_hint_pass2_covers_is_resolved(directory, shifts):
     anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark"))
     t = anon.trace(record("The tracker tripped. Mark the run bad.", t_event=EVENING, t_recorded=EVENING))
     assert t.unresolved_hints == 0
-    assert t.anonymized.record.text == "The tracker tripped. [person] the run bad."
+    assert t.anonymized.record.text == "The tracker tripped. [Shift leader] the run bad."   # Q37
 
 
 # --- box 5: the trace gives every replaced stretch in raw-text offsets, Pass 2's too ---
