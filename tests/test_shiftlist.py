@@ -246,3 +246,27 @@ def test_on_shift_any_of_one_instant_is_on_shift(handover):
 
 def test_on_shift_any_of_no_instants_is_empty(handover):
     assert handover.on_shift_any() == {}
+
+
+# --- Box 6: the tracked synthetic shiftlist.example/ ---------------------------------------
+
+@pytest.fixture(scope="module")
+def example(people, fixture_path):
+    return ShiftList.load(people, fixture_path("shiftlist.example"))
+
+
+def test_the_example_has_a_hand_over(example):
+    s = example.shifts
+    assert any(a.t_end >= b.t_start for a, b in zip(s, s[1:])), "no two consecutive shifts overlap"
+
+
+def test_the_example_has_a_gap(example):
+    s = example.shifts
+    gaps = [(a.t_end, b.t_start) for a, b in zip(s, s[1:]) if a.t_end < b.t_start]
+    assert gaps
+    t_end, t_start = gaps[0]
+    assert example.on_shift(t_end + 1) == {} and example.on_shift(t_start - 1) == {}
+
+
+def test_the_example_lists_only_synthetic_people(example, people):
+    assert {pid for s in example.shifts for p in s.crew for pid in p.people} <= people.ids()
