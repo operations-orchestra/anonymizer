@@ -2,6 +2,8 @@
 
 Synthetic strings only.
 """
+import unicodedata
+
 import pytest
 
 from anonymizer.normalise import PARTICLES, normalise, particle_forms, variant_forms
@@ -127,3 +129,48 @@ def test_particle_forms(family, forms):
 def test_the_particle_list_holds_the_plan_examples():
     for p in ["van", "van der", "von", "de", "de la", "al", "bin", "ibn"]:
         assert all(word in PARTICLES for word in p.split())
+
+
+# --- round trip of the offsets ---------------------------------------------------------------
+
+ROUND_TRIP = [
+    "Called José Müller-Lüdenscheidt about HBP02.",          # accented, precomposed
+    "Called José Müller about HBP02.",          # accented, decomposed
+    "The ﬁnal ﬂag: Straße, Œuvre, Ǆemal, ㎏ and Ⅻ.",        # ligatures and compatibility forms
+    "李华 asked 張偉 to check ＨＢ０２ (full width).",        # CJK and full-width Latin
+    "ﾀﾅｶﾞﾜ and 田中 on shift; 김민준 too.",                   # half-width katakana, Hangul
+    "İlker  -  Øyvind­sen\tal-Rashid",                  # dotted I, a run, a soft hyphen
+]
+
+
+@pytest.mark.parametrize("raw", ROUND_TRIP)
+def test_every_word_round_trips(raw):
+    n = normalise(raw)
+    pos = 0
+    for word in n.text.split(" "):
+        start, end = pos, pos + len(word)
+        pos = end + 1
+        if not word:
+            continue
+        ostart, oend = n.to_original(start, end)
+        assert normalise(raw[ostart:oend]).text == word, (word, raw[ostart:oend])
+
+
+@pytest.mark.parametrize("raw", ROUND_TRIP)
+def test_the_map_is_monotonic_and_covers_the_original(raw):
+    n = normalise(raw)
+    assert list(n.starts) == sorted(n.starts) and list(n.ends) == sorted(n.ends)
+    assert all(s < e for s, e in zip(n.starts, n.ends))
+    assert n.to_original(0, len(n.text)) == (0, len(raw))
+
+
+@pytest.mark.parametrize("raw", ROUND_TRIP)
+def test_folding_by_character_equals_folding_the_whole_name(raw):
+    # The directory folds a name in one piece; the text is folded character by character.
+    for word in raw.split():
+        assert "".join(normalise(word).text.split()) == "".join(
+            normalise(unicodedata.normalize("NFKC", word)).text.split())
+
+
+def test_half_width_katakana_matches_the_full_width_name():
+    assert normalise("ﾀﾅｶﾞﾜ").text == normalise("タナガワ").text

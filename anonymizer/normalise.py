@@ -8,8 +8,10 @@ are mapped back to the original with ``Normalised.to_original``.
 Hyphens and white space are the same: any run of them folds to one space, so Li-Hua,
 Li Hua and "Li - Hua" compare equal. A soft hyphen is dropped.
 
-Each original character is folded on its own, so the map is exact. This differs from folding
-the whole string only where NFKC would compose across characters (conjoining Hangul jamo).
+Text is folded in clusters: a character with the combining marks that follow it (é written as
+e + U+0301, ｶ followed by the half-width voiced mark ﾞ), so NFKC composes them as it would in the
+whole string. Every folded character maps to its whole cluster. This differs from folding the
+whole string only where NFKC composes across clusters (conjoining Hangul jamo).
 """
 from __future__ import annotations
 
@@ -80,18 +82,34 @@ class Normalised:
         return self.starts[start], self.ends[end - 1]
 
 
+def _combines(ch: str) -> bool:
+    """True when ``ch`` attaches to the character before it (its decomposition starts with a mark)."""
+    decomposed = unicodedata.normalize("NFKD", ch)
+    return bool(decomposed) and unicodedata.combining(decomposed[0]) != 0
+
+
+def _clusters(text: str):
+    """(start, end) of each base character with the combining characters that follow it."""
+    start = 0
+    for i in range(1, len(text) + 1):
+        if i == len(text) or not _combines(text[i]):
+            if start < i:
+                yield start, i
+            start = i
+
+
 def normalise(text: str) -> Normalised:
     out: list[str] = []
     starts: list[int] = []
     ends: list[int] = []
-    for i, ch in enumerate(text):
-        folded = _fold(ch)
+    for start, end in _clusters(text):
+        folded = _fold(text[start:end])
         if folded == " " and out and out[-1].endswith(" "):
-            ends[-1] = i + 1                            # one space for the whole run
+            ends[-1] = end                              # one space for the whole run
             continue
         out.append(folded)
-        starts.extend([i] * len(folded))
-        ends.extend([i + 1] * len(folded))
+        starts.extend([start] * len(folded))
+        ends.extend([end] * len(folded))
     return Normalised("".join(out), tuple(starts), tuple(ends), len(text))
 
 
