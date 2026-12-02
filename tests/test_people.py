@@ -3,6 +3,8 @@
 Synthetic data only: the example files in ``tests/fixtures/`` and files written to ``tmp_path``.
 """
 import dataclasses
+import fnmatch
+import re
 import textwrap
 
 import pytest
@@ -208,3 +210,29 @@ def test_refresh_rereads_the_overlay(tmp_path, fixture_path):
     overlay.write_text("234567: {nicknames: [Lihua]}\n")
     d.refresh()
     assert d.get(234567).nicknames == ("Lihua",)
+
+
+# --- The tracked example files are synthetic ---------------------------------------------
+
+EXAMPLES = ("people.example.yaml", "people.overlay.example.yaml")
+RESERVED = re.compile(r"@example\.(org|com|net)$")
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_example_addresses_are_on_reserved_domains(fixture_path, name):
+    text = fixture_path(name).read_text(encoding="utf-8")
+    addresses = re.findall(r"[\w.+-]+@[\w.-]+", text)
+    assert addresses or name.startswith("people.overlay")
+    assert all(RESERVED.search(a) for a in addresses), addresses
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_examples_are_not_git_ignored(fixtures_dir, name):
+    lines = (fixtures_dir.parents[1] / ".gitignore").read_text().splitlines()
+    patterns = [ln.strip() for ln in lines if ln.strip() and not ln.startswith(("#", "!"))]
+    assert not [p for p in patterns if fnmatch.fnmatch(name, p.rstrip("/"))]
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_examples_are_documented_in_the_fixtures_readme(fixtures_dir, name):
+    assert f"`{name}`" in (fixtures_dir / "README.md").read_text(encoding="utf-8")
