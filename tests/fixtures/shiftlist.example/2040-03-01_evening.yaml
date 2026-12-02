@@ -1,0 +1,11 @@
+# Synthetic shift for the tests and toy experiments: every person is invented (ids from
+# people.example.yaml). The real shift list ($ORCHESTRA_SHIFTLIST) is never committed.
+# Starts an hour before the morning shift ends: the hand-over.
+start: 2040-03-01T14:00
+end:   2040-03-01T22:00
+timezone: Europe/Zurich
+crew:
+  - roles:  [DQM shifter]
+    people: [345678]                   # Mohammad Haddad
+  - roles:  [Shift leader]
+    people: [567890]                   # Mark Ellis

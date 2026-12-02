@@ -1,0 +1,11 @@
+# Synthetic shift for the tests and toy experiments: every person is invented (ids from
+# people.example.yaml). The real shift list ($ORCHESTRA_SHIFTLIST) is never committed.
+# Nobody is on shift between 22:00 the night before and 07:00: the gap.
+start: 2040-03-02T07:00
+end:   2040-03-02T15:00
+timezone: Europe/Zurich
+crew:
+  - roles:  [DQM shifter]
+    people: [456789]                   # Pieter van der Berg
+  - roles:  [Run coordinator]          # HCAL DOC the day before
+    people: [234567]                   # Li Hua Yu
