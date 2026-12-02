@@ -183,3 +183,41 @@ def test_a_local_time_that_does_not_exist_stops_start_up(tmp_path, people):
     with pytest.raises(ShiftFileError) as err:
         ShiftList.load(people, tmp_path)
     assert err.value.line == 1 and "does not exist in Europe/Zurich" in err.value.message
+
+
+# --- Box 4: on_shift(t), the union over every overlapping file -----------------------------
+
+def crew(*postings: tuple[list[str], list[int]]) -> str:
+    return "".join(f"  - roles: [{', '.join(r)}]\n    people: [{', '.join(map(str, p))}]\n" for r, p in postings)
+
+
+@pytest.fixture
+def handover(tmp_path, people):
+    """Morning 07:00-15:00 and evening 14:00-22:00 overlap for an hour (Zurich, CET)."""
+    write(tmp_path, "morning.yaml", shift("2040-03-01T07:00", "2040-03-01T15:00", crew=crew(
+        (["DQM shifter", "DCS shifter"], [JANE]), (["HCAL DOC"], [LIHUA]))))
+    write(tmp_path, "evening.yaml", shift("2040-03-01T14:00", "2040-03-01T22:00", crew=crew(
+        (["Shift leader"], [JANE, MARK]), (["DQM shifter"], [MO]))))
+    return ShiftList.load(people, tmp_path)
+
+
+def test_on_shift_maps_each_person_to_their_roles(handover):
+    assert handover.on_shift(utc("2040-03-01T07:00")) == {
+        JANE: ("DQM shifter", "DCS shifter"), LIHUA: ("HCAL DOC",)}
+
+
+def test_on_shift_takes_the_union_over_overlapping_files(handover):
+    on = handover.on_shift(utc("2040-03-01T13:30"))  # 14:30 local, both shifts
+    assert on == {JANE: ("DQM shifter", "DCS shifter", "Shift leader"), LIHUA: ("HCAL DOC",),
+                  MARK: ("Shift leader",), MO: ("DQM shifter",)}
+    assert list(on) == [JANE, LIHUA, MARK, MO]  # first appearance, earliest shift first
+
+
+def test_on_shift_with_nobody_on_shift_is_empty(handover):
+    assert handover.on_shift(utc("2040-03-01T23:00")) == {}
+
+
+def test_a_person_in_two_postings_of_one_shift_gets_both(tmp_path, people):
+    write(tmp_path, "a.yaml", shift(crew=crew((["DQM shifter"], [JANE]), (["DCS shifter", "DQM shifter"], [JANE]))))
+    assert ShiftList.load(people, tmp_path).on_shift(utc("2040-03-01T10:00")) == {
+        JANE: ("DQM shifter", "DCS shifter")}

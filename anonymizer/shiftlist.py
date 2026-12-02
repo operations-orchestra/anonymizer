@@ -182,3 +182,16 @@ class ShiftList:
         if not files:
             raise ShiftFileError(folder, 0, "no *.yaml shift files in this folder")
         return cls(_read_shift(p, people) for p in files)
+
+    def on_shift(self, t: int) -> dict[int, tuple[str, ...]]:
+        """Everyone on shift at epoch second ``t``, each with their roles: the union over every
+        shift whose closed window holds ``t`` (Q6). Roles keep their first appearance, taking
+        shifts in order of start and postings in file order. Nobody on shift → ``{}``."""
+        roles: dict[int, list[str]] = {}
+        for s in self.shifts:
+            if t in s:
+                for posting in s.crew:
+                    for pid in posting.people:
+                        held = roles.setdefault(pid, [])
+                        held.extend(r for r in posting.roles if r not in held)
+        return {pid: tuple(r) for pid, r in roles.items()}
