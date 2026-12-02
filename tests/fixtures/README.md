@@ -4,3 +4,10 @@ Every file here is invented for the tests. Never copy a real shift list, people
 directory, overlay or audit sample into this folder: the names `people.yaml`,
 `people.overlay.yaml`, `shiftlist/` and `audit/` are refused by `fixture_path()`
 in `../conftest.py`, and git-ignored in this repository.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `people.example.yaml` | A synthetic people directory: five invented people, addresses on `example.org`. The format of the real `people.yaml`: each integer directory id maps to `familyname` and `givenname` (required), `emails` and `logins` (optional). |
+| `people.overlay.example.yaml` | A synthetic overlay for it: `nicknames`, `spellings` and `aliases`, keyed by the same ids. The format of the real, git-ignored `people.overlay.yaml`. |

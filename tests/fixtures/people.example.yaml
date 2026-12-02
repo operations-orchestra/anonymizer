@@ -1,0 +1,31 @@
+# Synthetic people directory for the tests and toy experiments. Every person here is invented,
+# and every address is on the reserved example.org domain. The real directory (people.yaml)
+# is never committed.
+#
+# One entry per directory id: familyname and givenname are required; emails and logins are
+# optional lists. Nicknames, spellings and aliases go in the overlay, not here.
+123456:
+  familyname: Doe
+  givenname: Jane
+  emails: [jdoe@example.org]
+  logins: [jdoe]
+234567:
+  familyname: Yu
+  givenname: Li Hua
+  emails: [lihua.yu@example.org]
+  logins: [lyu]
+345678:
+  familyname: Haddad
+  givenname: Mohammad
+  emails: [mhaddad@example.org]
+  logins: [mhaddad]
+456789:
+  familyname: van der Berg
+  givenname: Pieter
+  emails: [pvdberg@example.org]
+  logins: [pvanderb]
+567890:
+  familyname: Ellis
+  givenname: Mark
+  emails: [mark.ellis@example.org]
+  logins: [mellis]
