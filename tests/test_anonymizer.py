@@ -1,0 +1,128 @@
+"""Step 10 (Facade): ``Pass1Anonymizer.anonymize`` from a raw record to an ``Anonymized`` one.
+
+Synthetic people and shifts only: ``fixtures/people.example.yaml``, its overlay and
+``fixtures/shiftlist.example/``. Times are local Europe/Zurich (UTC+1 in March 2040).
+"""
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from adapters.base import RawRecord
+
+from anonymizer import Pass2Unavailable
+from anonymizer.anonymizer import Pass1Anonymizer
+from anonymizer.people import YamlPeopleDirectory
+from anonymizer.shiftlist import ShiftList
+from anonymizer.types import Span
+
+ZURICH = ZoneInfo("Europe/Zurich")
+MORNING = int(datetime(2040, 3, 1, 10, 0, tzinfo=ZURICH).timestamp())   # Jane, Li Hua
+EVENING = int(datetime(2040, 3, 1, 18, 0, tzinfo=ZURICH).timestamp())   # Mohammad, Mark
+GAP = int(datetime(2040, 3, 2, 3, 0, tzinfo=ZURICH).timestamp())        # nobody
+
+
+@pytest.fixture(scope="module")
+def directory(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"),
+                               fixture_path("people.overlay.example.yaml"))
+
+
+@pytest.fixture(scope="module")
+def shifts(directory, fixture_path):
+    return ShiftList.load(directory, fixture_path("shiftlist.example"))
+
+
+@pytest.fixture
+def anon(directory, shifts):
+    return Pass1Anonymizer(directory, shifts)
+
+
+def record(text="", t_event=MORNING, t_recorded=MORNING, author=None, fields=None, **kw):
+    return RawRecord(source=kw.pop("source", "elog"), native_id=kw.pop("native_id", "1"),
+                     t_event=t_event, t_recorded=t_recorded, text=text, author=author,
+                     fields=fields or {}, **kw)
+
+
+class FakeModel:
+    """Marks every occurrence of ``names`` in the text it reads, and remembers that text."""
+
+    def __init__(self, *names):
+        self.names, self.read = names, []
+
+    def find(self, text, hints):
+        self.read.append(text)
+        out = []
+        for name in self.names:
+            i = text.find(name)
+            if i >= 0:
+                out.append(Span(i, i + len(name), name, "name", "model"))
+        return out
+
+
+class BrokenModel:
+    def find(self, text, hints):
+        raise TimeoutError("no answer")
+
+
+# --- box 1: shift lookup → variants → matcher → Pass 1 → Pass 2 → counts ---
+
+def test_names_and_emails_become_tokens(anon):
+    a = anon.anonymize(record("Called Jane Doe about HBP02; cc lihua.yu@example.org.", author="Jane Doe"))
+    assert a.record.text == "Called [DQM shifter/DCS shifter] about HBP02; cc [email]."
+    assert a.record.author is None
+    assert a.author_role == "DQM shifter/DCS shifter"
+    assert (a.replaced, a.removed, a.found_by_model) == (1, 1, 0)
+
+
+def test_the_rest_of_the_record_is_kept(anon):
+    r = record("HB hot towers.", native_id="4711", parts=["HBP02"], attachments=["plot.png"])
+    a = anon.anonymize(r)
+    assert (a.record.source, a.record.native_id, a.record.parts, a.record.attachments) == \
+        ("elog", "4711", ["HBP02"], ["plot.png"])
+    assert (a.record.t_event, a.record.t_recorded) == (r.t_event, r.t_recorded)
+
+
+def test_fields_are_rewritten_and_counted(anon):
+    a = anon.anonymize(record(fields={"comment": ["Li Hua Yu checked", {"by": "jdoe"}], "run": 7}))
+    assert a.record.fields == {"comment": ["[HCAL DOC] checked", {"by": "[DQM shifter/DCS shifter]"}], "run": 7}
+    assert (a.replaced, a.removed) == (2, 0)
+
+
+def test_text_uses_both_instants_and_the_author_only_t_recorded(anon):
+    # Q1: Jane is on shift at t_event only, Mohammad at t_recorded only.
+    a = anon.anonymize(record("Jane Doe handed over to Mohammad.", t_event=MORNING, t_recorded=EVENING,
+                              author="Jane Doe"))
+    assert a.record.text == "[DQM shifter/DCS shifter] handed over to [DQM shifter]."
+    assert a.author_role is None
+    b = anon.anonymize(record("x", t_event=MORNING, t_recorded=EVENING, author="Mohammad Haddad"))
+    assert b.author_role == "DQM shifter"
+
+
+def test_nobody_on_shift_leaves_names_but_not_emails(anon):
+    a = anon.anonymize(record("Jane Doe, jdoe@example.org", t_event=GAP, t_recorded=GAP, author="Jane Doe"))
+    assert a.record.text == "Jane Doe, [email]"
+    assert (a.author_role, a.replaced, a.removed) == (None, 0, 1)
+
+
+def test_pass2_reads_only_the_rewritten_text_and_its_tokens_are_counted(directory, shifts):
+    model = FakeModel("Smith")
+    anon = Pass1Anonymizer(directory, shifts, model=model)
+    a = anon.anonymize(record("Jane Doe and Smith checked HBP02."))
+    assert model.read == ["[DQM shifter/DCS shifter] and Smith checked HBP02."]
+    assert a.record.text == "[DQM shifter/DCS shifter] and [person] checked HBP02."
+    assert (a.replaced, a.removed, a.found_by_model) == (1, 1, 1)
+
+
+def test_pass2_runs_on_every_field_string(directory, shifts):
+    model = FakeModel("Smith")
+    anon = Pass1Anonymizer(directory, shifts, model=model)
+    a = anon.anonymize(record("ok", fields={"by": "Smith", "n": 3}))
+    assert sorted(model.read) == ["Smith", "ok"]
+    assert a.record.fields == {"by": "[person]", "n": 3}
+
+
+def test_pass2_failure_holds_the_record_back(directory, shifts):
+    anon = Pass1Anonymizer(directory, shifts, model=BrokenModel())
+    with pytest.raises(Pass2Unavailable):
+        anon.anonymize(record("Jane Doe paged."))
