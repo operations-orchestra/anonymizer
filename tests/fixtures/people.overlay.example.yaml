@@ -1,0 +1,9 @@
+# Synthetic overlay for people.example.yaml. The real overlay (people.overlay.yaml) is local
+# and git-ignored. It adds what no official directory holds, all matched exactly:
+#   nicknames  other names the person goes by; initials match only if listed here
+#   spellings  other ways the name is written (transliterations, common misspellings)
+#   aliases    the name in any other script
+# Every id must exist in the directory: an unknown id stops start-up.
+123456: {nicknames: [JD]}
+234567: {nicknames: [Helen], aliases: [余丽华]}
+345678: {nicknames: [Mo], spellings: [Muhammad, Muhamad, Mohammed]}

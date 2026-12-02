@@ -146,3 +146,65 @@ def test_bad_directory_names_file_and_line(tmp_path, body, line, words):
         YamlPeopleDirectory(path)
     assert err.value.path == path and err.value.line == line
     assert str(err.value).startswith(f"{path}:{line}: ") and words in str(err.value)
+
+
+# --- Overlay (Q12) -----------------------------------------------------------------------
+
+@pytest.fixture
+def merged(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"),
+                               overlay=fixture_path("people.overlay.example.yaml"))
+
+
+def test_overlay_adds_nicknames_spellings_aliases(merged):
+    assert merged.get(234567).nicknames == ("Helen",)
+    assert merged.get(234567).aliases == ("余丽华",)
+    assert merged.get(345678).nicknames == ("Mo",)
+    assert merged.get(345678).spellings == ("Muhammad", "Muhamad", "Mohammed")
+
+
+def test_overlay_keeps_the_directory_fields(merged, example):
+    for pid in example.ids():
+        a, b = example.get(pid), merged.get(pid)
+        assert (a.familyname, a.givenname, a.emails, a.logins) == (b.familyname, b.givenname, b.emails, b.logins)
+
+
+def test_overlay_adds_no_people(merged, example):
+    assert merged.ids() == example.ids()
+
+
+def test_people_without_overlay_entry_are_unchanged(merged, example):
+    assert merged.get(567890) == example.get(567890)
+
+
+def test_unknown_overlay_id_stops_start_up_and_names_file_and_line(tmp_path, fixture_path):
+    overlay = _write(tmp_path, "people.overlay.example.yaml", """\
+        234567: {nicknames: [Helen]}
+        # a comment
+        999999: {nicknames: [Nobody]}
+        """)
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(fixture_path("people.example.yaml"), overlay=overlay)
+    assert err.value.path == overlay and err.value.line == 3
+    assert str(err.value).startswith(f"{overlay}:3: ") and "999999" in str(err.value)
+
+
+@pytest.mark.parametrize("body, line, words", [
+    ("234567: {familyname: Roe}\n", 1, "familyname"),
+    ("234567: {nickname: [Helen]}\n", 1, "nickname"),
+    ("234567: {nicknames: Helen}\n", 1, "nicknames"),
+    ("234567: {nicknames: [Helen]}\n234567: {aliases: [余丽华]}\n", 2, "duplicate"),
+])
+def test_bad_overlay_names_file_and_line(tmp_path, fixture_path, body, line, words):
+    overlay = _write(tmp_path, "people.overlay.example.yaml", body)
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(fixture_path("people.example.yaml"), overlay=overlay)
+    assert err.value.path == overlay and err.value.line == line and words in str(err.value)
+
+
+def test_refresh_rereads_the_overlay(tmp_path, fixture_path):
+    overlay = _write(tmp_path, "people.overlay.example.yaml", "234567: {nicknames: [Helen]}\n")
+    d = YamlPeopleDirectory(fixture_path("people.example.yaml"), overlay=overlay)
+    overlay.write_text("234567: {nicknames: [Lihua]}\n")
+    d.refresh()
+    assert d.get(234567).nicknames == ("Lihua",)

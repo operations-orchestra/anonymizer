@@ -7,6 +7,7 @@ memory only (Q13).
 """
 from __future__ import annotations
 
+import dataclasses
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,6 +76,7 @@ class PeopleDirectory(Protocol):
 # --- YAML files --------------------------------------------------------------------------
 
 DIRECTORY_FIELDS = ("familyname", "givenname", "emails", "logins")
+OVERLAY_FIELDS = ("nicknames", "spellings", "aliases")
 REQUIRED_FIELDS = ("familyname", "givenname")
 
 
@@ -137,8 +139,13 @@ def _person(file: _File, pid: int, key, values: dict) -> Person:
     for name in REQUIRED_FIELDS:
         if name not in values:
             raise file.error(key, f"missing field {name!r} for id {pid}")
+    return _build(file, pid, key, values, lambda **kw: Person(id=pid, **kw))
+
+
+def _build(file: _File, pid: int, key, values: dict, make):
+    """Call ``make`` with the field values; a rejected value is reported at its own line."""
     try:
-        return Person(id=pid, **{name: v for name, (v, _) in values.items()})
+        return make(**{name: v for name, (v, _) in values.items()})
     except (TypeError, ValueError) as e:
         node = next((n for name, (_, n) in values.items() if name in str(e).split()), key)
         raise file.error(node, f"id {pid}: {e}") from None
@@ -150,11 +157,26 @@ def _read_directory(path: os.PathLike | str) -> dict[int, Person]:
             for pid, key, entry in file.entries()}
 
 
-class YamlPeopleDirectory:
-    """A ``PeopleDirectory`` read from one YAML file, for tests and toy experiments (Q13)."""
+def _apply_overlay(people: dict[int, Person], path: os.PathLike | str) -> dict[int, Person]:
+    """Add each overlay entry's nicknames, spellings and aliases to that person. An id that is
+    not in the directory stops start-up (Q12)."""
+    file = _File(path)
+    out = dict(people)
+    for pid, key, entry in file.entries():
+        if pid not in people:
+            raise file.error(key, f"overlay id {pid} is not in the people directory")
+        values = file.fields(pid, entry, OVERLAY_FIELDS)
+        out[pid] = _build(file, pid, key, values, lambda **kw: dataclasses.replace(people[pid], **kw))
+    return out
 
-    def __init__(self, path: os.PathLike | str):
+
+class YamlPeopleDirectory:
+    """A ``PeopleDirectory`` read from one YAML file and an optional overlay, for tests and toy
+    experiments (Q13)."""
+
+    def __init__(self, path: os.PathLike | str, overlay: os.PathLike | str | None = None):
         self.path = Path(path)
+        self.overlay = Path(overlay) if overlay is not None else None
         self._people: dict[int, Person] = {}
         self.refresh()
 
@@ -165,5 +187,8 @@ class YamlPeopleDirectory:
         return frozenset(self._people)
 
     def refresh(self) -> None:
-        """Read the file again. On any error the old snapshot stays and the error is raised."""
-        self._people = _read_directory(self.path)
+        """Read both files again. On any error the old snapshot stays and the error is raised."""
+        people = _read_directory(self.path)
+        if self.overlay is not None:
+            people = _apply_overlay(people, self.overlay)
+        self._people = people
