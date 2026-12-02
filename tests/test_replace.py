@@ -7,7 +7,7 @@ import pytest
 
 from anonymizer.matcher import Matches, match
 from anonymizer.people import Person, YamlPeopleDirectory
-from anonymizer.replace import pass1
+from anonymizer.replace import pass1, pass2
 from anonymizer.types import Span
 from anonymizer.variants import variants
 
@@ -73,3 +73,47 @@ def test_offsets_after_several_replacements_of_different_lengths(on_shift):
 def test_no_matches_leave_the_text_unchanged(on_shift):
     r = run("HB occupancy fine.", on_shift)
     assert (r.text, r.replaced, r.hints) == ("HB occupancy fine.", (), ())
+
+
+# --- box 2: Pass 2's spans are applied to the rewritten text ---------------------------------
+
+def model_span(text, sub, kind="name", ids=(), nth=0):
+    at = -1
+    for _ in range(nth + 1):
+        at = text.index(sub, at + 1)
+    return Span(at, at + len(sub), sub, kind, "model", ids)
+
+
+def test_pass2_spans_index_the_rewritten_text(on_shift):
+    r = run("Jane Doe met Ola Nordmann and Kari at P5.", on_shift)
+    assert r.text == "[HCAL DOC] met Ola Nordmann and Kari at P5."
+    text, applied = pass2(r, [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Kari")], ROLES)
+    assert text == "[HCAL DOC] met [person] and [person] at P5."
+    assert [s.text for s in applied] == ["Ola Nordmann", "Kari"]
+
+
+def test_a_pass2_span_linked_to_someone_on_shift_gets_their_role(on_shift):
+    r = run("Asked Mr. H. about it.", on_shift)
+    text, _ = pass2(r, [model_span(r.text, "Mr. H.", ids=(MOHAMMAD,))], ROLES)
+    assert text == "Asked [DQM shifter/DCS shifter] about it."
+
+
+def test_overlapping_pass2_spans_merge(on_shift):
+    r = run("Ola Nordmann called.", on_shift)
+    spans = [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Nordmann called")]
+    text, applied = pass2(r, spans, ROLES)
+    assert text == "[person]."
+    assert [s.text for s in applied] == ["Ola Nordmann called"]
+
+
+def test_a_pass2_span_that_does_not_fit_the_text_is_refused(on_shift):
+    r = run("Ola Nordmann called.", on_shift)
+    with pytest.raises(ValueError):
+        pass2(r, [Span(0, 3, "Kar", "name", "model")], ROLES)
+    with pytest.raises(ValueError):
+        pass2(r, [Span(15, 30, "x" * 15, "name", "model")], ROLES)
+
+
+def test_no_pass2_spans_leave_the_text_unchanged(on_shift):
+    r = run("Jane Doe called.", on_shift)
+    assert pass2(r, [], ROLES) == ("[HCAL DOC] called.", ())
