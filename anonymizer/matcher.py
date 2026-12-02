@@ -36,6 +36,11 @@ Possessives stay outside the span: "Jane's" gives the span "Jane". ``possessive(
 returns the suffix that follows it ('s, ’s, or a bare ' after a final s), so that step 8 can
 write ``[role]'s`` in every case.
 
+Adjacent replaced names that share a person, with only white space between them, merge into
+one span of the people they share: "Muhammad Haddad" is a spelling and a family name, but one
+person and one token. The merged span is ``fuzzy`` if either part was. Logins and e-mails never
+merge.
+
 A replaced form that belongs to several people on shift is a ``shared-name``: it keeps all their
 ids, and ``role_token`` gives it the roles they share, or ``[person]`` if they share none.
 """
@@ -167,11 +172,27 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     spans = emails + [s for s in spans if not any(_overlap(s, e) for e in emails)]
     replaced, losers = _resolve([s for s in spans if s.reason not in _HINTS])
+    replaced = _merge(text, _sorted(replaced))
     replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind != "email" else s
                 for s in replaced]
     hints = [h for h in spans if h.reason in _HINTS] + losers
     hints = [h for h in hints if not any(_covers(o, h) for o in replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
+
+
+def _merge(text: str, spans: tuple[Span, ...]) -> list[Span]:
+    """Merge each run of adjacent name spans with a person in common (see the module docstring)."""
+    out: list[Span] = []
+    for s in spans:
+        prev = out[-1] if out else None
+        shared = tuple(i for i in prev.person_ids if i in s.person_ids) if prev else ()
+        if prev and shared and {prev.kind, s.kind} <= {"name", "initials"} \
+                and text[prev.end:s.start].isspace():
+            reason = "fuzzy" if "fuzzy" in (prev.reason, s.reason) else "exact"
+            out[-1] = Span(prev.start, s.end, text[prev.start:s.end], "name", reason, shared)
+        else:
+            out.append(s)
+    return out
 
 
 def _resolve(candidates: list[Span]) -> tuple[list[Span], list[Span]]:

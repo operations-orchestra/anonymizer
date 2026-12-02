@@ -410,3 +410,31 @@ def test_an_exact_common_word_is_never_matched_fuzzily_for_someone_else():
     m = match("Turner checked it. The turner was off.", vs, words)
     assert m.replaced == ()
     assert spans(m.hints) == [("Turner", "common-word", (41,))]
+
+
+# --- adjacent hits of one person merge into one span (step 6's known limitation) ------------
+
+@pytest.mark.parametrize("text, merged, reason", [
+    ("Muhammad Haddad called.", "Muhammad Haddad", "exact"),     # a spelling + the family name
+    ("Mohamed Haddad called.", "Mohamed Haddad", "fuzzy"),       # a fuzzy hit + the family name
+    ("Muhammad  Hadad called.", "Muhammad  Hadad", "fuzzy"),
+])
+def test_adjacent_hits_of_one_person_merge(on_shift, text, merged, reason):
+    m = match(text, on_shift, NO_WORDS)
+    assert spans(m.replaced) == [(merged, reason, (MOHAMMAD,))]
+
+
+def test_a_shared_name_next_to_one_persons_name_merges_to_that_person():
+    a = Person(id=51, familyname="Kowalski", givenname="Anneliese")
+    b = Person(id=52, familyname="Brandt", givenname="Anneliese")
+    m = match("Anneliese Kowalsky left.", variants([a, b], NO_WORDS), NO_WORDS)
+    assert spans(m.replaced) == [("Anneliese Kowalsky", "fuzzy", (51,))]
+
+
+@pytest.mark.parametrize("text", [
+    "Mohammad, Haddad",        # punctuation between: two hits
+    "Mohammad Pieter",         # two people
+    "Mohammad mhaddad",        # a login is never merged
+])
+def test_hits_that_do_not_merge(on_shift, text):
+    assert len(match(text, on_shift, NO_WORDS).replaced) == 2
