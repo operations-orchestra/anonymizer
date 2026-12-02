@@ -7,6 +7,9 @@ The tests never read the real shift list, people directory, overlay or audit sam
   under test that falls back to them finds nothing. The Docker image sets both.
 - ``fixture_path`` resolves names only inside ``tests/fixtures/`` and refuses the names
   of the real files, so a fixture cannot be swapped for one.
+
+Tests marked ``@pytest.mark.model`` talk to a real Pass 2 model and are skipped unless pytest
+is given ``--run-model``.
 """
 from __future__ import annotations
 
@@ -16,6 +19,8 @@ from typing import Callable
 import pytest
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+pytest_plugins = ["pytester"]
 
 REAL_DATA_ENV = ("ORCHESTRA_SHIFTLIST", "ORCHESTRA_PEOPLE")
 REAL_FILE_NAMES = frozenset({"people.yaml", "people.overlay.yaml"})
@@ -45,3 +50,21 @@ def fixture_path() -> Callable[[str], Path]:
         return path
 
     return resolve
+
+
+def pytest_addoption(parser):
+    parser.addoption("--run-model", action="store_true", default=False,
+                     help="run the tests marked 'model', which need a local Pass 2 model endpoint")
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "model: needs a real Pass 2 model; skipped unless --run-model")
+
+
+def pytest_collection_modifyitems(config, items):
+    if config.getoption("--run-model"):
+        return
+    skip = pytest.mark.skip(reason="needs a real Pass 2 model: pass --run-model")
+    for item in items:
+        if item.get_closest_marker("model"):
+            item.add_marker(skip)

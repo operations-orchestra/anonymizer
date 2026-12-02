@@ -1,0 +1,127 @@
+"""Pass 2 interface: a local model that finds the names Pass 1 missed (design, "Pass 2: model contract").
+
+The model reads Pass 1's rewritten text (``Pass1Result.text``), never the original, so names
+Pass 1 replaced never reach it (dev-plan Q22). It returns spans only; the code does the
+replacement (``replace.pass2``).
+"""
+from __future__ import annotations
+
+import ipaddress
+from typing import Iterable, Protocol, Sequence, Union, runtime_checkable
+from urllib.parse import urlsplit
+
+from .types import Pass1Result, Span
+
+Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
+
+# Private networks accepted without an allowlist: RFC 1918. Loopback is checked separately.
+RFC1918: tuple[Network, ...] = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+LOCAL_NAMES = frozenset({"localhost"})
+
+
+class Pass2Unavailable(RuntimeError):
+    """Pass 2 failed, timed out, or broke its contract. The record is held back (Q16):
+    the caller must not forward it, since Pass 1 output alone never reaches the Record.
+    The message names the failure only, never the record's text."""
+
+
+class EndpointRefused(ValueError):
+    """The Pass 2 endpoint is not on this machine or a private network: raw text must not go there."""
+
+
+@runtime_checkable
+class SpanModel(Protocol):
+    def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
+        """Spans in ``text`` that name a person, or might.
+
+        ``text`` is ``Pass1Result.text`` and ``hints`` are ``Pass1Result.hints``; every span
+        returned, like every hint, indexes ``text``. Raise on any failure, timeouts included:
+        the record is then held back (Q16).
+        """
+        ...
+
+
+class StubModel:
+    """Finds nothing. Stands in for the model until the team chooses one (design, open section)."""
+
+    def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
+        return []
+
+
+def _allowlist(allow: Iterable[str]) -> tuple[tuple[Network, ...], tuple[str, ...]]:
+    """Split the allowlist into networks and internal domain names, refusing over-broad entries."""
+    nets: list[Network] = []
+    domains: list[str] = []
+    for entry in allow:
+        try:
+            net = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            domain = entry.strip().rstrip(".").lower()
+            if domain.count(".") < 2:
+                raise ValueError(f"allowlisted domain {entry!r} is too broad: give an internal host or subdomain "
+                                 "(at least three labels, e.g. gpu.cms.example.org)") from None
+            domains.append(domain)
+        else:
+            if net.is_global or net.prefixlen == 0:
+                raise ValueError(f"allowlisted network {entry!r} reaches the public internet")
+            nets.append(net)
+    return tuple(nets), tuple(domains)
+
+
+def _is_local_ip(ip: Union[ipaddress.IPv4Address, ipaddress.IPv6Address], nets: Sequence[Network]) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    if ip.is_loopback:
+        return True
+    return any(ip.version == n.version and ip in n for n in (*RFC1918, *nets))
+
+
+def check_endpoint(url: str, allow: Iterable[str] = ()) -> str:
+    """Return ``url`` if Pass 2 may send raw text there; raise ``EndpointRefused`` otherwise.
+
+    Accepted: ``localhost``, a loopback address, an RFC 1918 address, or a host on the
+    ``allow`` list. Each ``allow`` entry is a non-public network (``100.64.0.0/10``) or an
+    internal domain name, which admits itself and its subdomains. Host names are compared
+    as written: nothing is resolved, so the check needs no network and cannot be redirected
+    by DNS. The scheme must be ``http`` or ``https``.
+    """
+    nets, domains = _allowlist(allow)
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        parts.port  # raises on a malformed port
+    except ValueError:
+        host = None
+        parts = None
+    if parts is None or parts.scheme not in ("http", "https") or not host:
+        raise EndpointRefused("Pass 2 endpoint must be an http(s) URL with a host")
+    host = host.rstrip(".").lower()
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ok = host in LOCAL_NAMES or any(host == d or host.endswith("." + d) for d in domains)
+    else:
+        ok = _is_local_ip(ip, nets)
+    if not ok:
+        raise EndpointRefused(f"Pass 2 endpoint host {host!r} is not loopback, RFC 1918 or allowlisted: "
+                              "raw text may go only to a model on this machine or the experiment's network")
+    return url
+
+
+def run_pass2(model: SpanModel, result: Pass1Result) -> tuple[Span, ...]:
+    """Ask ``model`` for spans in ``result.text``; raise ``Pass2Unavailable`` on any failure.
+
+    A failure is any exception from the model (a timeout is the model client's own, raised
+    as an exception), or output that is not a list of spans that fit ``result.text``.
+    """
+    try:
+        spans = model.find(result.text, result.hints)
+    except Exception as e:
+        raise Pass2Unavailable(f"Pass 2 failed ({type(e).__name__}); record held back") from e
+    if not isinstance(spans, (list, tuple)) or not all(isinstance(s, Span) for s in spans):
+        raise Pass2Unavailable(f"Pass 2 returned {type(spans).__name__}, not a list of spans; record held back")
+    for s in spans:
+        if result.text[s.start:s.end] != s.text:
+            raise Pass2Unavailable(f"Pass 2 returned a span at [{s.start}, {s.end}) that does not fit the "
+                                   "text it read; record held back")
+    return tuple(spans)
