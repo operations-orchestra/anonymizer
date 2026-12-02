@@ -17,11 +17,18 @@ already there is kept. The on-call ids must be in the people file: use the anony
 ``audit.score``, unchanged. Because the marks list every inserted name, any replaced stretch
 that covers none of them is listed as wrongly replaced.
 
-``report`` runs Pass 1 (and the stub Pass 2) on every record and lists what went wrong, name by
-name: the marked occurrences left in the text (misses) and the replacements of no marked name
-(false positives). The toy set is synthetic, so the names may be printed.
+``report`` runs both passes on every record and lists what went wrong, name by name: the marked
+occurrences left in the text (misses) and the replacements of no marked name (false positives).
+It also runs Pass 1 alone, so it can say what Pass 2 adds: the marked occurrences Pass 1 missed
+and the model caught, the false positives only the model made, and the hints it resolved (step 17).
+The toy set is synthetic, so the names may be printed.
+
+Pass 2 is a setting (``model``, ``--model``): the name of an installed spaCy pipeline, default
+``en_core_web_sm`` (Q40), or ``stub`` for Pass 1 alone; ``run`` and ``report`` also take any
+``SpanModel``. The experiment also runs ``en_core_web_trf``, which the default image leaves out.
 
     python -m anonymizer.toy OUT --people people.example.yaml [--overlay people.overlay.example.yaml]
+                             [--model en_core_web_trf]
 
 Only synthetic ``*.example.yaml`` people files are accepted.
 """
@@ -32,26 +39,42 @@ import json
 import os
 import shutil
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Union
 
 from adapters.base import RawRecord
 
 from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occurrences, score
-from anonymizer.model import Pass2Unavailable, StubModel
+from anonymizer.model import Pass2Unavailable, SpacyModel, SpanModel, StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.shiftlist import ShiftList
 
-__all__ = ["MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "Pass1Report", "apply_marks", "load_records",
-           "main", "report", "run"]
+__all__ = ["DEFAULT_MODEL", "MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "ToyReport", "apply_marks",
+           "load_records", "load_model", "main", "report", "run"]
 
 RECORDS_FILE = "source/raw_text/records.jsonl"
 SHIFTLIST_DIR = "source/shiftlist.example"
 ONCALL_DIR = "source/oncall.example"
 EXAMPLE_ONCALL = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "oncall.example"
 MARKS_FILE = "marks.jsonl"
+DEFAULT_MODEL = "en_core_web_sm"
+STUB = "stub"
+
+Model = Union[str, SpanModel]
+
+
+def load_model(model: Model) -> SpanModel:
+    """``model`` as a ``SpanModel``: ``stub`` (Pass 1 alone), a spaCy pipeline name, or a model as is."""
+    if not isinstance(model, str):
+        return model
+    return StubModel() if model == STUB else SpacyModel(model)
+
+
+def _label(model: SpanModel) -> str:
+    return STUB if isinstance(model, StubModel) else getattr(model, "model", type(model).__name__)
 
 
 def _check_example(path: os.PathLike | str) -> Path:
@@ -99,7 +122,8 @@ def apply_marks(audit_dir: os.PathLike | str, marks: os.PathLike | str) -> int:
     return len(entries)
 
 
-def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathLike | str]) -> Pass1Anonymizer:
+def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathLike | str],
+                model: SpanModel) -> Pass1Anonymizer:
     _check_example(people)
     if overlay is not None:
         _check_example(overlay)
@@ -109,15 +133,15 @@ def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathL
             raise FileNotFoundError(f"{EXAMPLE_ONCALL}: the tracked on-call example is missing; "
                                     f"put an on-call list in {out / ONCALL_DIR}")
         shutil.copytree(EXAMPLE_ONCALL, out / ONCALL_DIR)
-    # Pass 1 only until step 17 runs the toy set with SpacyModel; the stub keeps step 11's numbers.
-    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR), StubModel())
+    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR), model)
 
 
 def run(toy_set: os.PathLike | str, people: os.PathLike | str, overlay: Optional[os.PathLike | str] = None,
-        *, n: int = 200, seed: int = 0, hint_cap: int = 50, force: bool = False) -> AuditScore:
-    """The audit of a toy set: anonymize, sample and export, fill from the marks, score."""
+        *, n: int = 200, seed: int = 0, hint_cap: int = 50, force: bool = False,
+        model: Model = DEFAULT_MODEL) -> AuditScore:
+    """The audit of a toy set with Pass 2 ``model``: anonymize, sample and export, fill from the marks, score."""
     out = Path(toy_set)
-    anon = _anonymizer(out, people, overlay)
+    anon = _anonymizer(out, people, overlay, load_model(model))
     records = load_records(out / RECORDS_FILE)
     audit_dir = out / AUDIT_DIR
     if force:
@@ -131,25 +155,71 @@ Found = tuple[tuple[str, str, str], ...]      # (source, native_id, text)
 
 
 @dataclass(frozen=True)
-class Pass1Report:
-    """Pass 1 on every record of a toy set, measured against the generator's marks."""
+class _Pass:
+    """One anonymizer over every record of a toy set, measured against the marks."""
 
+    held_back: int
+    replaced: int
+    found_by_model: int
+    hints: int
+    marked: int
+    misses: Found
+    false_positives: Found
+
+
+@dataclass(frozen=True)
+class ToyReport:
+    """Both passes on every record of a toy set, measured against the generator's marks, and
+    what Pass 2 adds to Pass 1 alone."""
+
+    model: str              # the Pass 2 model: a spaCy pipeline name, or stub
     records: int
-    held_back: int          # records Pass 2 held back (none with the stub)
+    held_back: int          # records Pass 2 held back
     replaced: int           # replaced stretches, both passes
+    found_by_model: int     # tokens Pass 2 wrote
     hints: int              # Pass 1 hints no Pass 2 span resolved
     marked: int             # occurrences of marked names in the raw text
     misses: Found           # marked occurrences not covered by a replaced stretch
     false_positives: Found  # replaced stretches over no marked name
+    pass1_hints: int        # the same three, with Pass 1 alone
+    pass1_misses: Found
+    pass1_false_positives: Found
+
+    @property
+    def caught_by_model(self) -> Found:
+        """Marked occurrences Pass 1 alone missed and both passes cover."""
+        return _minus(self.pass1_misses, self.misses)
+
+    @property
+    def model_false_positives(self) -> Found:
+        """False positives of both passes that Pass 1 alone did not make."""
+        return _minus(self.false_positives, self.pass1_false_positives)
 
     def __str__(self) -> str:
-        lines = [f"Pass 1 on {self.records} records: {self.replaced} replaced, {self.hints} unresolved hints, "
+        lines = [f"Pass 1 + {self.model} on {self.records} records: {self.replaced} replaced "
+                 f"({self.found_by_model} by the model), {self.hints} unresolved hints, "
                  f"{len(self.misses)} of {self.marked} marked occurrences missed, "
                  f"{len(self.false_positives)} false positives"
-                 + (f", {self.held_back} held back" if self.held_back else "")]
+                 + (f", {self.held_back} held back" if self.held_back else ""),
+                 f"Pass 1 alone: {len(self.pass1_misses)} of {self.marked} marked occurrences missed, "
+                 f"{len(self.pass1_false_positives)} false positives, {self.pass1_hints} unresolved hints"]
+        lines += [f"  caught by the model: {s} {i}: {t!r}" for s, i, t in self.caught_by_model]
+        lines += [f"  model false positive: {s} {i}: {t!r}" for s, i, t in self.model_false_positives]
         lines += [f"  miss: {s} {i}: {t!r}" for s, i, t in self.misses]
         lines += [f"  false positive: {s} {i}: {t!r}" for s, i, t in self.false_positives]
         return "\n".join(lines)
+
+
+def _minus(a: Found, b: Found) -> Found:
+    """The items of ``a`` not in ``b``, counted with multiplicity, in ``a``'s order."""
+    left = Counter(b)
+    out = []
+    for x in a:
+        if left[x]:
+            left[x] -= 1
+        else:
+            out.append(x)
+    return tuple(out)
 
 
 def _marks(path: Path) -> dict[tuple[str, str], list[str]]:
@@ -157,16 +227,11 @@ def _marks(path: Path) -> dict[tuple[str, str], list[str]]:
         return {(m["source"], m["native_id"]): m["marked"] for m in map(json.loads, filter(str.strip, f))}
 
 
-def report(toy_set: os.PathLike | str, people: os.PathLike | str,
-           overlay: Optional[os.PathLike | str] = None) -> Pass1Report:
-    """Pass 1 on every record of the toy set; nothing is written but the on-call copy."""
-    out = Path(toy_set)
-    anon = _anonymizer(out, people, overlay)
-    marks = _marks(out / MARKS_FILE)
-    held = replaced = hints = marked = 0
+def _measure(anon: Pass1Anonymizer, records: Sequence[RawRecord],
+             marks: dict[tuple[str, str], list[str]]) -> _Pass:
+    held = replaced = by_model = hints = marked = 0
     misses: list[tuple[str, str, str]] = []
     wrong: list[tuple[str, str, str]] = []
-    records = load_records(out / RECORDS_FILE)
     for r in records:
         try:
             t = anon.trace(r)
@@ -175,6 +240,7 @@ def report(toy_set: os.PathLike | str, people: os.PathLike | str,
             continue
         names = marks.get((r.source, r.native_id), [])
         replaced += len(t.replaced)
+        by_model += t.anonymized.found_by_model
         hints += t.unresolved_hints
         for name in dict.fromkeys(names):
             for a, b in _occurrences(r.text, name):
@@ -182,7 +248,22 @@ def report(toy_set: os.PathLike | str, people: os.PathLike | str,
                 if not _covered(r.text, a, b, t.replaced):
                     misses.append((r.source, r.native_id, name))
         wrong += [(r.source, r.native_id, w) for w in _wrong(r.text, t.replaced, names)]
-    return Pass1Report(len(records), held, replaced, hints, marked, tuple(misses), tuple(wrong))
+    return _Pass(held, replaced, by_model, hints, marked, tuple(misses), tuple(wrong))
+
+
+def report(toy_set: os.PathLike | str, people: os.PathLike | str,
+           overlay: Optional[os.PathLike | str] = None, *, model: Model = DEFAULT_MODEL) -> ToyReport:
+    """Both passes, and Pass 1 alone, on every record of the toy set; nothing is written but the
+    on-call copy."""
+    out = Path(toy_set)
+    pass2 = load_model(model)
+    marks = _marks(out / MARKS_FILE)
+    records = load_records(out / RECORDS_FILE)
+    both = _measure(_anonymizer(out, people, overlay, pass2), records, marks)
+    alone = _measure(_anonymizer(out, people, overlay, StubModel()), records, marks)
+    return ToyReport(_label(pass2), len(records), both.held_back, both.replaced, both.found_by_model, both.hints,
+                     both.marked, both.misses, both.false_positives, alone.hints, alone.misses,
+                     alone.false_positives)
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -195,11 +276,14 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--hint-cap", type=int, default=50)
     p.add_argument("--force", action="store_true", help="replace an earlier audit sample of this set")
+    p.add_argument("--model", default=DEFAULT_MODEL,
+                   help=f"Pass 2: an installed spaCy pipeline, or {STUB} for Pass 1 alone (default {DEFAULT_MODEL})")
     args = p.parse_args(argv)
+    model = load_model(args.model)
     s = run(args.toy_set, args.people, args.overlay, n=args.n, seed=args.seed, hint_cap=args.hint_cap,
-            force=args.force)
+            force=args.force, model=model)
     print(s)
-    print(report(args.toy_set, args.people, args.overlay))
+    print(report(args.toy_set, args.people, args.overlay, model=model))
     return 0
 
 
