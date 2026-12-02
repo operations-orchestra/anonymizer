@@ -4,6 +4,8 @@ No model and no network: the protocol is exercised with the stub and with test d
 and the endpoint check only parses URLs (it never resolves or connects).
 """
 import inspect
+import os
+from pathlib import Path
 
 import pytest
 
@@ -195,3 +197,55 @@ def test_the_error_does_not_carry_the_text_or_the_model_message():
 
 def test_pass2_unavailable_is_exported_by_the_package():
     assert anonymizer.Pass2Unavailable is Pass2Unavailable
+
+
+# --- box 5: tests marked ``model`` run only with ``--run-model`` (a real Pass 2 endpoint) ---
+
+MARKED = """
+import pytest
+
+@pytest.mark.model
+def test_needs_the_model():
+    pass
+
+def test_plain():
+    pass
+"""
+
+
+@pytest.fixture
+def with_our_conftest(pytester):
+    pytester.makeconftest((Path(__file__).parent / "conftest.py").read_text())
+    pytester.makepyfile(MARKED)
+    return pytester
+
+
+def test_model_tests_are_skipped_by_default(with_our_conftest):
+    with_our_conftest.runpytest("-p", "no:cacheprovider").assert_outcomes(passed=1, skipped=1)
+
+
+def test_model_tests_run_with_run_model(with_our_conftest):
+    with_our_conftest.runpytest("-p", "no:cacheprovider", "--run-model").assert_outcomes(passed=2)
+
+
+def test_the_model_marker_is_registered(with_our_conftest):
+    with_our_conftest.runpytest("-p", "no:cacheprovider", "--strict-markers").assert_outcomes(passed=1, skipped=1)
+
+
+@pytest.fixture
+def span_model():
+    """The real Pass 2 model, at ``$ORCHESTRA_MODEL_ENDPOINT`` (checked: local or private only)."""
+    url = os.environ.get("ORCHESTRA_MODEL_ENDPOINT")
+    if not url:
+        pytest.skip("set ORCHESTRA_MODEL_ENDPOINT to a local or private Pass 2 endpoint")
+    check_endpoint(url)
+    pytest.skip("no Pass 2 client yet: the model is chosen by team vote (design, open section)")
+
+
+@pytest.mark.model
+def test_the_model_finds_a_name_pass1_missed(span_model):
+    text = "Handed over to [HCAL DOC]; Bartholomew Quince will check HBP02 tonight."
+    spans = run_pass2(span_model, Pass1Result(text, (), ()))
+    found = {s.text for s in spans}
+    assert "Bartholomew Quince" in found or {"Bartholomew", "Quince"} <= found
+    assert not any(s.text in ("HBP02", "[HCAL DOC]") for s in spans)
