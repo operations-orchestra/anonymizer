@@ -1,0 +1,54 @@
+"""Step 6 (Variants): the forms each person on shift can be written in.
+
+Synthetic people only: the ones in ``fixtures/people.example.yaml`` and its overlay, or built
+here. The word list is passed in, so the tests do not depend on the tracked lists' contents.
+"""
+import pytest
+
+from anonymizer.people import Person, YamlPeopleDirectory
+from anonymizer.variants import Variant, person_variants, variants
+
+NO_WORDS = frozenset()
+
+
+@pytest.fixture(scope="module")
+def directory(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"),
+                               fixture_path("people.overlay.example.yaml"))
+
+
+def forms(person, words=NO_WORDS, kind=None):
+    return {v.form for v in person_variants(person, words) if kind is None or v.kind == kind}
+
+
+def by_form(person, words=NO_WORDS):
+    out = {}
+    for v in person_variants(person, words):
+        out.setdefault(v.form, []).append(v)
+    return out
+
+
+LI_HUA = Person(id=1, familyname="Yu", givenname="Li Hua")
+
+
+# --- box 1a: name orders, joined or hyphenated given names, "Family, Given" ----------------
+
+def test_both_name_orders():
+    f = forms(LI_HUA)
+    assert {"li hua yu", "yu li hua"} <= f
+
+
+def test_given_names_joined_or_hyphenated():
+    f = forms(LI_HUA)
+    # Li-Hua folds to "li hua" (hyphens are spaces), so the hyphenated form is the spaced one.
+    assert {"lihua yu", "yu lihua", "li hua yu"} <= f
+
+
+def test_family_comma_given():
+    assert {"yu, li hua", "yu, lihua"} <= forms(LI_HUA)
+
+
+def test_every_form_is_a_variant_of_that_person():
+    for v in person_variants(LI_HUA, NO_WORDS):
+        assert isinstance(v, Variant)
+        assert v.person_id == 1
