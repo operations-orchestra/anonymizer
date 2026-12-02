@@ -81,3 +81,46 @@ def test_the_anonymized_notes_name_the_phone_token():
     src = inspect.getsource(anonymizer.Anonymized)
     removed = next(line for line in src.splitlines() if line.strip().startswith("removed:"))
     assert "[phone]" in removed
+
+
+# --- box 2: the phone regex, reason `pattern` (Q45, Q46) -------------------------------------
+
+from anonymizer.matcher import match  # noqa: E402
+from anonymizer.people import Person  # noqa: E402
+from anonymizer.variants import variants  # noqa: E402
+
+NO_WORDS = frozenset()
+
+
+def phones(text, vs=(), **kw):
+    return [(s.text, s.kind, s.reason, s.person_ids) for s in match(text, vs, NO_WORDS, **kw).replaced
+            if s.kind == "phone"]
+
+
+def test_an_international_number_is_a_phone_span():
+    assert phones("Call +41 22 767 12 34 if HB trips.") == [("+41 22 767 12 34", "phone", "pattern", ())]
+
+
+def test_an_international_number_of_any_country_is_caught():
+    # Q45: numbers with + are always caught, whatever the country setting.
+    assert phones("Vendor hotline +1 630 555 0142.") == [("+1 630 555 0142", "phone", "pattern", ())]
+
+
+def test_a_national_number_with_separators_is_a_phone_span():
+    assert phones("DOC phone 076 555 12 34.") == [("076 555 12 34", "phone", "pattern", ())]
+
+
+def test_a_short_extension_only_after_a_cue_word():
+    assert phones("Ask the DOC, tel 71234.") == [("71234", "phone", "pattern", ())]
+    assert phones("Ask the DOC on 71234.") == []
+
+
+def test_run_and_fill_numbers_survive():
+    assert phones("Run 386451, fill 9876, 1234 LS.") == []
+
+
+def test_a_phone_number_wins_over_a_name_inside_it():
+    # A login that is all digits would otherwise be replaced as a name.
+    p = Person(1, "Doe", "Jane", logins=("71234",))
+    m = match("tel 71234", variants([p], NO_WORDS), NO_WORDS)
+    assert [(s.text, s.kind) for s in m.replaced] == [("71234", "phone")]

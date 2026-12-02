@@ -26,7 +26,9 @@ position rule (Q15): replaced when capitalised mid-sentence ("Called Mark"); a h
 nothing at all in lower case mid-sentence, where it is the ordinary word.
 
 Every e-mail address is replaced (Q5): a known address keeps its owner (``exact``), any other one
-has none (``pattern``). Nothing inside an address is matched apart from it.
+has none (``pattern``). Nothing inside an address is matched apart from it. Phone numbers
+(``phones.find_phones``, Q44–Q46) are found the same way, kind ``phone`` and reason ``pattern``,
+and likewise hide any name inside them; one that overlaps an address is left to the address.
 
 Overlapping candidates are resolved by the longest match, then the leftmost (Q7). A loser
 that is not wholly inside a winner becomes a hint (``overlap``) for Pass 2. Hints never overlap
@@ -56,6 +58,7 @@ from typing import Iterable, Mapping
 from rapidfuzz.distance import DamerauLevenshtein
 
 from anonymizer.normalise import normalise
+from anonymizer.phones import find_phones
 from anonymizer.types import Span
 from anonymizer.variants import Variant
 from anonymizer.wordlists import common_words
@@ -170,12 +173,13 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         for v in vs:
             reason = "ambiguous-word" if word or v.common_word else "fuzzy"
             found.setdefault((a, b, reason), []).append(v)
-    emails = [_email(text, m, found) for m in _EMAIL.finditer(text)]
+    patterns = [_email(text, m, found) for m in _EMAIL.finditer(text)]
+    patterns += [p for p in find_phones(text) if not any(_overlap(p, e) for e in patterns)]
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
-    spans = emails + [s for s in spans if not any(_overlap(s, e) for e in emails)]
+    spans = patterns + [s for s in spans if not any(_overlap(s, p) for p in patterns)]
     replaced, losers = _resolve([s for s in spans if s.reason not in _HINTS])
     replaced = _merge(text, _sorted(replaced))
-    replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind != "email" else s
+    replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind not in ("email", "phone") else s
                 for s in replaced]
     hints = [h for h in spans if h.reason in _HINTS] + losers
     hints = [piece for h in hints for piece in _outside(text, h, replaced)]
