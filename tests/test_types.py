@@ -21,7 +21,7 @@ TEXT = "Called Jane D. about HBP02."
 
 
 def _span(**kw):
-    args = dict(start=7, end=14, text="Jane D.", kind="name", reason="exact", person_ids=("p001",))
+    args = dict(start=7, end=14, text="Jane D.", kind="name", reason="exact", person_ids=(123456,))
     args.update(kw)
     return Span(**args)
 
@@ -65,7 +65,7 @@ def test_span_rejects_bad_offsets(start, end):
 
 
 def test_span_person_ids_become_a_tuple():
-    assert _span(person_ids=["p001", "p002"]).person_ids == ("p001", "p002")
+    assert _span(person_ids=[123456, 234567]).person_ids == (123456, 234567)
 
 
 def test_span_without_person_is_allowed():
@@ -161,7 +161,7 @@ def test_example_output_keeps_no_address():
 
 def test_pass1_hints_index_the_rewritten_text():
     text = "Called [HCAL DOC] about it. Mark the run bad."
-    hint = Span(start=28, end=32, text="Mark", kind="name", reason="common-word", person_ids=("p002",))
+    hint = Span(start=28, end=32, text="Mark", kind="name", reason="common-word", person_ids=(567890,))
     assert Pass1Result(text=text, replaced=[_span()], hints=[hint]).hints == (hint,)
 
 
@@ -170,3 +170,10 @@ def test_pass1_rejects_a_hint_that_does_not_fit_the_rewritten_text():
     hint = Span(start=25, end=29, text="Mark", kind="name", reason="common-word")
     with pytest.raises(ValueError, match="rewritten text"):
         Pass1Result(text="Called [HCAL DOC] about it. Mark the run bad.", replaced=[], hints=[hint])
+
+
+@pytest.mark.parametrize("bad", [("123456",), (1.0,), (True,)])
+def test_span_person_ids_are_directory_ids(bad):
+    # Person.id and Variant.person_id are ints; a span holds the same ids.
+    with pytest.raises(TypeError):
+        _span(person_ids=bad)
