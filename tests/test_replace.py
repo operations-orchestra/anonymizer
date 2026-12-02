@@ -117,3 +117,30 @@ def test_a_pass2_span_that_does_not_fit_the_text_is_refused(on_shift):
 def test_no_pass2_spans_leave_the_text_unchanged(on_shift):
     r = run("Jane Doe called.", on_shift)
     assert pass2(r, [], ROLES) == ("[HCAL DOC] called.", ())
+
+
+# --- box 3: tokens [role], [r1/r2], [role]'s, [person], [email] ------------------------------
+
+@pytest.mark.parametrize("text, out", [
+    ("Asked Jane Doe.", "Asked [HCAL DOC]."),
+    ("Asked Mohammad.", "Asked [DQM shifter/DCS shifter]."),
+    ("Asked Jane's crew.", "Asked [HCAL DOC]'s crew."),
+    ("Asked Jane’s crew.", "Asked [HCAL DOC]’s crew."),
+    ("Asked Mark Ellis' crew.", "Asked [Tracker DOC]'s crew."),
+    ("cc jdoe@example.org, ops@lists.example.net", "cc [email], [email]"),
+    ("Jane's mail jdoe@example.org's inbox", "[HCAL DOC]'s mail [email]'s inbox"),
+])
+def test_tokens(on_shift, text, out):
+    assert run(text, on_shift).text == out
+
+
+def test_a_person_with_no_role_on_shift_is_person(on_shift):
+    roles = {i: r for i, r in ROLES.items() if i != JANE}
+    assert run("Asked Jane Doe.", on_shift, roles=roles).text == "Asked [person]."
+
+
+def test_pass2_writes_the_same_tokens(on_shift):
+    r = run("Ola's plot, sent by ola at example dot org.", on_shift)   # no address for the regex
+    spans = [model_span(r.text, "Ola"), model_span(r.text, "ola at example dot org", kind="email")]
+    text, _ = pass2(r, spans, ROLES)
+    assert text == "[person]'s plot, sent by [email]."

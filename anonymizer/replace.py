@@ -8,13 +8,17 @@ one moves by the change in length of the replacements before it.
 Pass 2 reads only ``Pass1Result.text``, so its spans index that text: ``pass2`` checks that each
 one fits it, merges spans that overlap into one, and writes them right to left. A Pass 2 span
 becomes ``[person]`` unless it carries the ids of someone on shift (design, "Pass 2").
+
+Tokens (design table): a person on shift becomes ``[<role>]``, several roles ``[r1/r2]``, anyone
+else ``[person]``, any e-mail address ``[email]``. A possessive after a span ('s, ’s, or a bare '
+after a final s) becomes ``'s`` after the token, keeping its apostrophe: Ellis' → [role]'s.
 """
 from __future__ import annotations
 
 from dataclasses import replace
 from typing import Iterable, Mapping
 
-from anonymizer.matcher import Matches, role_token
+from anonymizer.matcher import Matches, possessive, role_token
 from anonymizer.types import Pass1Result, Span
 
 __all__ = ["pass1", "pass2"]
@@ -22,8 +26,13 @@ __all__ = ["pass1", "pass2"]
 Roles = Mapping[int, tuple[str, ...]]
 
 
-def _token(span: Span, roles: Roles) -> str:
-    return role_token(span.person_ids, roles)
+def _edit(text: str, span: Span, roles: Roles) -> tuple[int, int, str]:
+    """The edit that writes ``span``'s token over it, and over its possessive suffix if any."""
+    token = "[email]" if span.kind == "email" else role_token(span.person_ids, roles)
+    suffix = possessive(text, span)
+    if suffix:
+        token += suffix[0] + "s"
+    return span.start, span.end + len(suffix), token
 
 
 def _rewrite(text: str, edits: list[tuple[int, int, str]]) -> str:
@@ -41,7 +50,7 @@ def _shift(offset: int, edits: list[tuple[int, int, str]]) -> int:
 def pass1(text: str, matches: Matches, roles: Roles) -> Pass1Result:
     """Pass 1's result for ``text``: every replaced span written as its token, given ``roles``
     (``on_shift``), and every hint moved into the rewritten text."""
-    edits = [(s.start, s.end, _token(s, roles)) for s in matches.replaced]
+    edits = [_edit(text, s, roles) for s in matches.replaced]
     hints = tuple(replace(h, start=_shift(h.start, edits), end=_shift(h.start, edits) + len(h.text))
                   for h in matches.hints)
     return Pass1Result(_rewrite(text, edits), matches.replaced, hints)
@@ -69,4 +78,4 @@ def pass2(result: Pass1Result, spans: Iterable[Span], roles: Roles) -> tuple[str
     """Pass 2's ``spans`` written into ``result.text`` (Q22). Returns the final text and the spans
     applied, overlapping ones merged."""
     applied = _merged(spans, result.text)
-    return _rewrite(result.text, [(s.start, s.end, _token(s, roles)) for s in applied]), applied
+    return _rewrite(result.text, [_edit(result.text, s, roles) for s in applied]), applied
