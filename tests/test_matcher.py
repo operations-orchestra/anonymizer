@@ -80,3 +80,26 @@ def test_scripts_written_without_spaces_have_no_word_boundary(on_shift):
 def test_logins_match_exactly(on_shift):
     m = match("ssh by mhaddad at 03:00", on_shift, NO_WORDS)
     assert [(s.text, s.kind) for s in m.replaced] == [("mhaddad", "login")]
+
+
+# --- box 2: whole-word, case-sensitive matching for short names -----------------------------
+
+def test_short_names_match_with_the_directory_capitalisation(on_shift):
+    m = match("Yu and Mo swapped; JD left.", on_shift, NO_WORDS)
+    assert [(s.text, s.person_ids, s.reason) for s in m.replaced] == [
+        ("Yu", (LI_HUA,), "short"), ("Mo", (MOHAMMAD,), "short"), ("JD", (JANE,), "short")]
+
+
+def test_short_names_in_another_case_do_not_match(on_shift):
+    m = match("yu, MO and jd: nothing here.", on_shift, NO_WORDS)
+    assert m.replaced == ()
+
+
+def test_short_names_match_whole_words_only(on_shift):
+    m = match("Yuval moved the Mobile rack; JDK updated.", on_shift, NO_WORDS)
+    assert m.replaced == ()
+
+
+def test_a_short_name_inside_a_full_name_is_not_matched_twice(on_shift):
+    m = match("Li Hua Yu", on_shift, NO_WORDS)
+    assert texts(m) == ["Li Hua Yu"]

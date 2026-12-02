@@ -9,9 +9,13 @@ variant from each word start, so every candidate is seen, overlapping ones inclu
 offset map turns each one back into original offsets. A match must start and end on a word
 boundary: the neighbouring folded character is not a letter or digit. Scripts written without
 spaces (Chinese, Japanese) have no word boundaries, so a name there matches inside a sentence.
+
+Short forms (3 characters or fewer: Yu, Mo, JD) are matched in the original text instead, whole
+word and with the directory's capitalisation, so "yu" or "Yuval" never match Yu.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
@@ -65,6 +69,19 @@ def _exact(folded: str, trie: dict):
                 yield i, j, node[_END]
 
 
+def _short(text: str, vs: list[Variant]):
+    """(start, end, variants) of every short form in ``text``: whole word, case-sensitive."""
+    by_form: dict[str, list[Variant]] = {}
+    for v in vs:
+        by_form.setdefault(v.form, []).append(v)
+    if not by_form:
+        return
+    forms = sorted(by_form, key=lambda f: (-len(f), f))
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, forms)) + r")(?!\w)")
+    for m in pattern.finditer(text):
+        yield m.start(), m.end(), by_form[m.group()]
+
+
 def _span(text: str, start: int, end: int, vs: list[Variant], reason: str) -> Span:
     ids = tuple(sorted({v.person_id for v in vs}))
     return Span(start, end, text[start:end], vs[0].kind, reason, ids)
@@ -76,10 +93,13 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     if words is None:
         words = common_words()
     norm = normalise(text)
-    found: dict[tuple[int, int], list[Variant]] = {}
+    variants = list(variants)
+    found: dict[tuple[int, int, str], list[Variant]] = {}
     for i, j, vs in _exact(norm.text, _trie(v for v in variants if not v.short)):
-        found.setdefault(norm.to_original(i, j), []).extend(vs)
-    spans = [_span(text, a, b, vs, "exact") for (a, b), vs in found.items()]
+        found.setdefault((*norm.to_original(i, j), "exact"), []).extend(vs)
+    for a, b, vs in _short(text, [v for v in variants if v.short]):
+        found.setdefault((a, b, "short"), []).extend(vs)
+    spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     replaced = [s for s in spans if not any(_inside(s, o) for o in spans if o is not s)]
     return Matches(tuple(sorted(replaced, key=lambda s: (s.start, s.end))), ())
 
