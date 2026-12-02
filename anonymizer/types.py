@@ -22,6 +22,7 @@ REASONS: frozenset[str] = frozenset({
     "short",           # a name of 3 characters or fewer, whole word, case-sensitive
     "shared-name",     # one form, several people on shift
     "overlap",         # lost to a longer or more leftward match (Q7): a hint
+    "pattern",         # an e-mail address that belongs to no one on shift
     "model",           # found by Pass 2
 })
 
@@ -35,7 +36,7 @@ class Span:
     text: str                          # that text[start:end]
     kind: Kind                         # name, initials, email or login
     reason: str                        # why it matched; one of REASONS
-    person_ids: tuple[str, ...] = ()   # directory ids it may belong to; empty when unknown
+    person_ids: tuple[int, ...] = ()   # directory ids it may belong to; empty when unknown
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -44,7 +45,10 @@ class Span:
             raise ValueError(f"Span reason {self.reason!r} is not one of {sorted(REASONS)}")
         if not (0 <= self.start < self.end and self.end - self.start == len(self.text)):
             raise ValueError(f"Span offsets [{self.start}, {self.end}) do not fit text {self.text!r}")
-        object.__setattr__(self, "person_ids", tuple(self.person_ids))
+        ids = tuple(self.person_ids)
+        if not all(type(i) is int for i in ids):
+            raise TypeError(f"Span person_ids {ids!r} must be directory ids (int)")
+        object.__setattr__(self, "person_ids", ids)
 
 
 @dataclass(frozen=True)
