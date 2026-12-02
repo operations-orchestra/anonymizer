@@ -14,9 +14,10 @@ synthetic ``tests/fixtures/shiftlist.example/`` is tracked.
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -48,12 +49,18 @@ class Posting:
 
 @dataclass(frozen=True)
 class Shift:
-    """One shift file: its local window, its time zone and its crew."""
+    """One shift file: its local window, its time zone, its crew, and the window in epoch
+    seconds UTC. The window is closed: ``t in shift`` for ``t_start <= t <= t_end``."""
     path: Path
     start: datetime
     end: datetime
     timezone: str
     crew: tuple[Posting, ...]
+    t_start: int
+    t_end: int
+
+    def __contains__(self, t: int) -> bool:
+        return self.t_start <= t <= self.t_end
 
 
 def _fields(file: YamlFile, node, allowed: tuple[str, ...], what: str) -> dict:
@@ -99,6 +106,18 @@ def _timezone(file: YamlFile, node) -> str:
     return name
 
 
+def _epoch(file: YamlFile, node, local: datetime, zone: str, *, latest: bool) -> int:
+    """Epoch seconds UTC for a local time. A time that happens twice (the clock falls back)
+    takes the earlier instant for a start and the later for an end, so the window only grows.
+    A time that never happens (the clock springs forward) stops start-up."""
+    tz = ZoneInfo(zone)
+    aware = local.replace(tzinfo=tz, fold=1 if latest else 0)
+    if aware.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) != local:
+        raise file.error(node, f"{local:%Y-%m-%dT%H:%M} does not exist in {zone} (the clock skips it)")
+    t = aware.timestamp()
+    return math.ceil(t) if latest else math.floor(t)
+
+
 def _list(file: YamlFile, node, what: str) -> list:
     if not isinstance(node, yaml.SequenceNode):
         raise file.error(node, f"{what} must be a list")
@@ -133,18 +152,20 @@ def _read_shift(path: Path, people: PeopleDirectory) -> Shift:
     file = YamlFile(path, ShiftFileError)
     fields = _fields(file, file.root, FIELDS, "a shift file")
     start, end = _local_time(file, fields["start"]), _local_time(file, fields["end"])
-    timezone = _timezone(file, fields["timezone"])
+    zone = _timezone(file, fields["timezone"])
     if not start < end:
         raise file.error(fields["end"], f"start must be before end ({start:%Y-%m-%dT%H:%M} >= {end:%Y-%m-%dT%H:%M})")
+    t_start = _epoch(file, fields["start"], start, zone, latest=False)
+    t_end = _epoch(file, fields["end"], end, zone, latest=True)
     crew = tuple(_posting(file, p, people) for p in _list(file, fields["crew"], "crew"))
-    return Shift(path, start, end, timezone, crew)
+    return Shift(path, start, end, zone, crew, t_start, t_end)
 
 
 class ShiftList:
     """Every shift, read once at start-up."""
 
     def __init__(self, shifts):
-        self.shifts: tuple[Shift, ...] = tuple(sorted(shifts, key=lambda s: (s.start, str(s.path))))
+        self.shifts: tuple[Shift, ...] = tuple(sorted(shifts, key=lambda s: (s.t_start, str(s.path))))
 
     @classmethod
     def load(cls, people: PeopleDirectory, path: os.PathLike | str | None = None) -> "ShiftList":

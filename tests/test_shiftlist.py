@@ -131,3 +131,55 @@ def test_invalid_file_stops_start_up_and_names_file_and_line(tmp_path, people, n
     assert words in err.value.message
     assert str(err.value).startswith(f"{bad}:{line}: ")
     assert good.exists()
+
+
+# --- Box 3: local times to epoch UTC with zoneinfo; closed intervals ------------------------
+
+def utc(text: str) -> int:
+    from datetime import datetime, timezone
+    return int(datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp())
+
+
+def one(tmp_path, people, **kw):
+    write(tmp_path, "a.yaml", shift(**kw))
+    (s,) = ShiftList.load(people, tmp_path).shifts
+    return s
+
+
+@pytest.mark.parametrize("start, end, tz, t_start, t_end", [
+    ("2040-03-01T07:00", "2040-03-01T15:00", "Europe/Zurich", "2040-03-01T06:00", "2040-03-01T14:00"),  # CET
+    ("2040-07-01T07:00", "2040-07-01T15:00", "Europe/Zurich", "2040-07-01T05:00", "2040-07-01T13:00"),  # CEST
+    ("2040-07-01T07:00", "2040-07-01T15:00", "America/Chicago", "2040-07-01T12:00", "2040-07-01T20:00"),
+    ("2040-03-01T23:00", "2040-03-02T07:00", "UTC", "2040-03-01T23:00", "2040-03-02T07:00"),  # overnight
+])
+def test_local_times_become_epoch_utc(tmp_path, people, start, end, tz, t_start, t_end):
+    s = one(tmp_path, people, start=start, end=end, tz=tz)
+    assert (s.t_start, s.t_end) == (utc(t_start), utc(t_end))
+    assert isinstance(s.t_start, int) and isinstance(s.t_end, int)
+
+
+def test_the_interval_is_closed(tmp_path, people):
+    s = one(tmp_path, people)
+    assert s.t_start in s and s.t_end in s
+    assert s.t_start - 1 not in s and s.t_end + 1 not in s
+
+
+def test_shifts_are_ordered_by_utc_start_across_time_zones(tmp_path, people):
+    write(tmp_path, "a_zurich.yaml", shift("2040-03-01T08:00", "2040-03-01T16:00", "Europe/Zurich"))  # 07:00Z
+    write(tmp_path, "b_utc.yaml", shift("2040-03-01T06:30", "2040-03-01T14:00", "UTC"))  # 06:30Z
+    assert [s.path.name for s in ShiftList.load(people, tmp_path).shifts] == ["b_utc.yaml", "a_zurich.yaml"]
+
+
+def test_an_ambiguous_local_time_widens_the_window(tmp_path, people):
+    # Zurich falls back on 2040-10-28: 02:00-03:00 happens twice. Start takes the first
+    # 02:30 (00:30Z), end takes the second (01:30Z), so nobody on shift is missed.
+    s = one(tmp_path, people, start="2040-10-28T02:30", end="2040-10-28T02:45", tz="Europe/Zurich")
+    assert (s.t_start, s.t_end) == (utc("2040-10-28T00:30"), utc("2040-10-28T01:45"))
+
+
+def test_a_local_time_that_does_not_exist_stops_start_up(tmp_path, people):
+    # Zurich springs forward on 2040-03-25: 02:00-03:00 never happens.
+    write(tmp_path, "a.yaml", shift(start="2040-03-25T02:30", end="2040-03-25T10:00"))
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, tmp_path)
+    assert err.value.line == 1 and "does not exist in Europe/Zurich" in err.value.message
