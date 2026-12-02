@@ -162,6 +162,8 @@ def _apply_overlay(people: dict[int, Person], path: os.PathLike | str) -> dict[i
     not in the directory stops start-up (Q12)."""
     file = _File(path)
     out = dict(people)
+    if file.root is None:  # an empty overlay adds nothing, and hides nothing
+        return out
     for pid, key, entry in file.entries():
         if pid not in people:
             raise file.error(key, f"overlay id {pid} is not in the people directory")

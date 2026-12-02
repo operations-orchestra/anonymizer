@@ -236,3 +236,56 @@ def test_examples_are_not_git_ignored(fixtures_dir, name):
 @pytest.mark.parametrize("name", EXAMPLES)
 def test_examples_are_documented_in_the_fixtures_readme(fixtures_dir, name):
     assert f"`{name}`" in (fixtures_dir / "README.md").read_text(encoding="utf-8")
+
+
+# --- Missing fields and malformed files --------------------------------------------------
+
+MULTILINE = """\
+123456:
+  familyname: Doe
+  givenname: Jane
+234567:
+  givenname: Li Hua
+  emails: [lihua.yu@example.org]
+"""
+
+
+@pytest.mark.parametrize("missing, kept", [("familyname", "  givenname: Li Hua"), ("givenname", "  familyname: Yu")])
+def test_missing_name_field_names_the_id_and_its_line(tmp_path, missing, kept):
+    body = MULTILINE.replace("  givenname: Li Hua", kept)
+    path = _write(tmp_path, "people.example.yaml", body)
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(path)
+    assert err.value.line == 4 and missing in str(err.value) and "234567" in str(err.value)
+
+
+def test_bad_value_names_the_line_of_its_field(tmp_path):
+    path = _write(tmp_path, "people.example.yaml", MULTILINE.replace("  givenname: Li Hua\n",
+                                                                   "  familyname: Yu\n  givenname: ''\n"))
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(path)
+    assert err.value.line == 6 and "givenname" in str(err.value)
+
+
+@pytest.mark.parametrize("body", ["", "# only a comment\n", "~\n"])
+def test_empty_directory_stops_start_up(tmp_path, body):
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(_write(tmp_path, "people.example.yaml", body))
+    assert err.value.line == 1
+
+
+def test_empty_overlay_is_allowed(tmp_path, fixture_path, example):
+    overlay = _write(tmp_path, "people.overlay.example.yaml", "# nothing yet\n")
+    assert YamlPeopleDirectory(fixture_path("people.example.yaml"), overlay=overlay).get(234567) == example.get(234567)
+
+
+def test_invalid_yaml_names_file_and_line(tmp_path):
+    path = _write(tmp_path, "people.example.yaml", "1: {familyname: Doe, givenname: Jane}\n2: {familyname: [\n")
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(path)
+    assert err.value.path == path and err.value.line >= 2 and "YAML" in str(err.value)
+
+
+def test_missing_file_is_an_error(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        YamlPeopleDirectory(tmp_path / "people.example.yaml")
