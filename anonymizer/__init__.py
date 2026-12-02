@@ -33,13 +33,6 @@ class Anonymized:
     found_by_model: int                # of those, how many only the second pass found
 
 
-class RoleDirectory(Protocol):
-    """Pass 1: who held which operational role at a given time (shift schedules, on-call lists)."""
-
-    def role_of(self, name: str, t: int) -> Optional[str]:
-        raise NotImplementedError
-
-
 class Anonymizer(Protocol):
     def anonymize(self, record: RawRecord) -> Anonymized:
         """Both passes. Must run where the raw records are, before anything leaves that machine."""
