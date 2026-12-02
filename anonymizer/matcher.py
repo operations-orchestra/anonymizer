@@ -148,6 +148,7 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         found.setdefault((*norm.to_original(i, j), "exact"), []).extend(vs)
     for a, b, vs in _short(text, [v for v in variants if v.short]):
         found.setdefault((a, b, "short"), []).extend(vs)
+    exact = {(a, b) for a, b, _ in found}  # never matched fuzzily, whatever Q15 does with them
     for (a, b, reason), vs in list(found.items()):
         if any(v.common_word and " " not in v.form for v in vs):
             del found[a, b, reason]
@@ -156,7 +157,7 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
                 found.setdefault((a, b, reason if position == "replace" else "common-word"), []).extend(vs)
     for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
         a, b = norm.to_original(i, j)
-        if (a, b, "exact") in found or (a, b, "short") in found:
+        if (a, b) in exact:
             continue
         word = norm.text[i:j] in words
         for v in vs:
@@ -174,7 +175,8 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
 
 
 def _resolve(candidates: list[Span]) -> tuple[list[Span], list[Span]]:
-    """Q7: the longest candidate wins, then the leftmost. Returns the winners and, as ``overlap`` hints, the losers not wholly inside a winner."""
+    """Q7: the longest candidate wins, then the leftmost. Returns the winners and, as
+    ``overlap`` hints, the losers not wholly inside a winner."""
     order = sorted(candidates, key=lambda s: (-(s.end - s.start), s.start))
     winners: list[Span] = []
     losers: list[Span] = []

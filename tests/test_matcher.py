@@ -400,3 +400,13 @@ def test_mark_on_shift(mark_on_shift, text, replaced, hinted):
     assert texts(m) == replaced
     assert texts(m, "hints") == hinted
     assert all(s.person_ids == (MARK,) for s in m.replaced + m.hints)
+
+
+def test_an_exact_common_word_is_never_matched_fuzzily_for_someone_else():
+    words = frozenset({"turner"})
+    turner = Person(id=41, familyname="Turner", givenname="Anneliese")
+    turney = Person(id=42, familyname="Turney", givenname="Bartholomew")
+    vs = variants([turner, turney], words)
+    m = match("Turner checked it. The turner was off.", vs, words)
+    assert m.replaced == ()
+    assert spans(m.hints) == [("Turner", "common-word", (41,))]
