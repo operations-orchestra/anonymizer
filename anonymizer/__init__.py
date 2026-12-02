@@ -12,32 +12,35 @@ from typing import Optional, Protocol
 
 from adapters.base import RawRecord
 
+from .types import Pass1Result, Span
+
+__all__ = ["Anonymized", "Anonymizer", "Pass1Result", "Span"]
+
 STATUS = "skeleton"
 ROLE = "Replaces names with operational roles, in two passes, keeping no key."
 EXAMPLE = {
-    "input": "RawRecord(author='Jane Doe', text='Called Jane D. about the hot towers around HBP02.')",
-    "output": "Anonymized(author_role='DQM shifter', text='Called [HCAL DOC] about the hot towers around HBP02.', "
-              "replaced=1, removed=0, found_by_model=1)",
+    "input": "RawRecord(author='Jane Doe', text='Called Jane D. about the hot towers around HBP02; "
+             "cc jdoe@example.org.')",
+    "output": "Anonymized(author_role='HCAL DOC', text='Called [HCAL DOC] about the hot towers around HBP02; "
+              "cc [email].', replaced=1, removed=1, found_by_model=0)",
     "produces": "elog/shift_note",
 }
 
 
 @dataclass(frozen=True)
 class Anonymized:
-    """A raw record with every personal identifier replaced or removed."""
+    """A raw record with every personal identifier replaced or removed.
 
-    record: RawRecord                  # author set to None, text rewritten
-    author_role: Optional[str]         # e.g. "HCAL DOC"; None when no role is known
-    replaced: int                      # identifiers replaced by a role
-    removed: int                       # identifiers removed, no role known
-    found_by_model: int                # of those, how many only the second pass found
+    In ``text`` and in every string value of ``fields``, a person on shift becomes ``[<role>]``
+    (several roles joined with ``/``, e.g. ``[DQM shifter/DCS shifter]``), anyone else becomes
+    ``[person]``, and any e-mail address becomes ``[email]``. The counters count those tokens.
+    """
 
-
-class RoleDirectory(Protocol):
-    """Pass 1: who held which operational role at a given time (shift schedules, on-call lists)."""
-
-    def role_of(self, name: str, t: int) -> Optional[str]:
-        raise NotImplementedError
+    record: RawRecord                  # author set to None; text and fields rewritten
+    author_role: Optional[str]         # the author's roles at t_recorded, joined with "/"; None if not on shift
+    replaced: int                      # role tokens written, [<role>]
+    removed: int                       # [person] and [email] tokens written
+    found_by_model: int                # of all tokens, those only Pass 2 found; 0 until Pass 2 exists
 
 
 class Anonymizer(Protocol):
