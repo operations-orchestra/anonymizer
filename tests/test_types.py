@@ -4,7 +4,7 @@ import dataclasses
 import pytest
 
 import anonymizer
-from anonymizer.types import KINDS, REASONS, Span
+from anonymizer.types import KINDS, REASONS, Pass1Result, Span
 
 
 def test_role_directory_is_gone():
@@ -68,3 +68,26 @@ def test_span_person_ids_become_a_tuple():
 def test_span_without_person_is_allowed():
     # Pass 2 spans and [email] hits are not linked to anyone.
     assert _span(kind="email", reason="exact", person_ids=()).person_ids == ()
+
+
+# --- Pass1Result (Q8) --------------------------------------------------------------------
+
+
+def test_pass1_result_fields_in_q8_order():
+    assert [f.name for f in dataclasses.fields(Pass1Result)] == ["text", "replaced", "hints"]
+
+
+def test_pass1_result_is_frozen_and_holds_tuples():
+    r = Pass1Result(text="Called [HCAL DOC] about HBP02.", replaced=[_span()], hints=[])
+    assert r.replaced == (_span(),) and r.hints == ()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        r.text = ""
+
+
+def test_pass1_result_rejects_non_spans():
+    with pytest.raises(TypeError, match="Span"):
+        Pass1Result(text="", replaced=[(7, 14)], hints=())
+
+
+def test_types_are_exported_from_the_package():
+    assert anonymizer.Span is Span and anonymizer.Pass1Result is Pass1Result

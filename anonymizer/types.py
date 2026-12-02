@@ -42,3 +42,19 @@ class Span:
         if not (0 <= self.start < self.end and self.end - self.start == len(self.text)):
             raise ValueError(f"Span offsets [{self.start}, {self.end}) do not fit text {self.text!r}")
         object.__setattr__(self, "person_ids", tuple(self.person_ids))
+
+
+@dataclass(frozen=True)
+class Pass1Result:
+    """What Pass 1 hands to Pass 2 and to the replacement step (Q8)."""
+
+    text: str                          # the text with every replaced span rewritten
+    replaced: tuple[Span, ...]         # spans Pass 1 replaced, in the original text
+    hints: tuple[Span, ...]            # uncertain spans left for Pass 2, in the original text
+
+    def __post_init__(self) -> None:
+        for name in ("replaced", "hints"):
+            spans = tuple(getattr(self, name))
+            if not all(isinstance(s, Span) for s in spans):
+                raise TypeError(f"Pass1Result.{name} must hold only Span objects")
+            object.__setattr__(self, name, spans)

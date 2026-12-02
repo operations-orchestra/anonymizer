@@ -12,6 +12,10 @@ from typing import Optional, Protocol
 
 from adapters.base import RawRecord
 
+from .types import Pass1Result, Span
+
+__all__ = ["Anonymized", "Anonymizer", "Pass1Result", "Span"]
+
 STATUS = "skeleton"
 ROLE = "Replaces names with operational roles, in two passes, keeping no key."
 EXAMPLE = {
