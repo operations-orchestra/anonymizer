@@ -160,3 +160,65 @@ def test_the_anonymizer_takes_the_countries_as_a_setting(directory, shifts):
     a = anon.anonymize(record(FRENCH))
     assert a.record.text == "Ask the DOC at [phone]."
     assert a.removed == 1
+
+
+# --- box 4: spellings, cue words, bare extensions, run and fill numbers, timestamps, fields ---
+
+BOTH = phone_pattern(("CH", "FR"))
+
+
+@pytest.mark.parametrize("number", [
+    "+41 22 555 12 34", "+41 (0)22 555 12 34", "+41225551234", "+41-22-555-12-34", "+41.22.555.12.34",
+    "0041 22 555 12 34", "022 555 12 34", "022 555 1234", "022/555.12.34", "(022) 555 12 34",
+    "076 555 12 34", "076-555-12-34",
+])
+def test_swiss_numbers(number):
+    assert phones(f"Paged the DOC at {number}, no answer.") == [(number, "phone", "pattern", ())]
+
+
+@pytest.mark.parametrize("number", [
+    "+33 4 50 55 12 34", "+33 (0)4 50 55 12 34", "+33450551234", "0033 4 50 55 12 34",
+    "04 50 55 12 34", "04.50.55.12.34", "04-50-55-12-34", "06 55 55 12 34",
+])
+def test_french_numbers(number):
+    assert phones(f"Paged the DOC at {number}, no answer.", phones=BOTH) == [(number, "phone", "pattern", ())]
+
+
+@pytest.mark.parametrize("text", [
+    "tel 71234", "Tel. 71234", "TEL: 71234", "phone 71234", "Phone: 71234", "call 71234",
+    "Call 161234", "ext 71234", "ext. 71234", "x71234", "x.71234", "mobile 161234", "Mobile: 161234",
+])
+def test_an_extension_after_each_cue_word(text):
+    assert phones(f"HB trips: {text} for the DOC.") == [(text.split()[-1].lstrip("x."), "phone", "pattern", ())]
+
+
+@pytest.mark.parametrize("text", [
+    "Ask the DOC on 71234.", "71234 called back.", "Extension 71234 is the control room.",
+    "Called 71234 twice.", "2 x 1234 bunches.", "telephone 71234",
+])
+def test_a_bare_extension_is_left_alone(text):
+    assert phones(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    "Run 386451, fill 9876, LS 1234.", "Runs 386451-386460 bad.", "Fill 9876 dumped at 02.12.2026 14:03:22.",
+    "2026-12-02 14:03:22", "2026-12-02T14:03:22+01:00", "2026-12-02T14:03:22+0100", "14:03:22.123456",
+    "1702001234.567", "20261202 140322", "HBP02 RBX 12 34 56", "luminosity 1.23e+34 cm-2 s-1",
+    "delta +12 345 678 events", "call run 386451", "tel 386451-386460",
+])
+def test_run_and_fill_numbers_and_timestamps_are_left_alone(text):
+    assert phones(text, phones=BOTH) == []
+
+
+def test_a_phone_number_inside_fields(directory, shifts):
+    a = Pass1Anonymizer(directory, shifts).anonymize(
+        record("ok", fields={"contact": ["Jane Doe, +41 22 555 12 34", {"ext": "tel 71234"}], "run": 386451}))
+    assert a.record.fields == {"contact": ["[DQM shifter/DCS shifter], [phone]", {"ext": "tel [phone]"}],
+                               "run": 386451}
+    assert (a.replaced, a.removed) == (1, 2)
+
+
+def test_a_phone_number_next_to_an_address_and_a_possessive(directory, shifts):
+    a = Pass1Anonymizer(directory, shifts).anonymize(
+        record("cc jdoe@example.org or +41 22 555 12 34; Jane's mobile 161234."))
+    assert a.record.text == "cc [email] or [phone]; [DQM shifter/DCS shifter]'s mobile [phone]."
