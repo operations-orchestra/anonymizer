@@ -10,7 +10,7 @@ one fits it, merges spans that overlap into one, and writes them right to left. 
 becomes ``[person]`` unless it carries the ids of someone on shift (design, "Pass 2").
 
 Tokens (design table): a person on shift becomes ``[<role>]``, several roles ``[r1/r2]``, anyone
-else ``[person]``, any e-mail address ``[email]``. A possessive after a span ('s, ’s, or a bare '
+else ``[person]``, any e-mail address ``[email]``, any phone number ``[phone]``. A possessive after a span ('s, ’s, or a bare '
 after a final s) becomes ``'s`` after the token, keeping its apostrophe: Ellis' → [role]'s.
 
 ``rewrite_fields`` passes every string value in a record's ``fields`` through the same rewriting,
@@ -39,10 +39,13 @@ __all__ = ["author_role", "pass1", "pass1_edits", "pass2", "rewrite_fields", "st
 
 Roles = Mapping[int, tuple[str, ...]]
 
+# Kinds written as a fixed token whoever they belong to (Q5, Q44).
+_PATTERN_TOKENS = {"email": "[email]", "phone": "[phone]"}
+
 
 def _edit(text: str, span: Span, roles: Roles) -> tuple[int, int, str]:
     """The edit that writes ``span``'s token over it, and over its possessive suffix if any."""
-    token = "[email]" if span.kind == "email" else role_token(span.person_ids, roles)
+    token = _PATTERN_TOKENS.get(span.kind) or role_token(span.person_ids, roles)
     suffix = possessive(text, span)
     if suffix:
         token += suffix[0] + "s"
@@ -92,7 +95,7 @@ def pass1(text: str, matches: Matches, roles: Roles) -> Pass1Result:
 
 def _merged(spans: Iterable[Span], text: str) -> tuple[Span, ...]:
     """``spans`` sorted, with overlapping ones merged into their union (all their ids; kind
-    ``email`` if any part was one). Every span must fit ``text``."""
+    ``email`` if any part was one, else ``phone`` if any part was one). Every span must fit ``text``."""
     out: list[Span] = []
     for s in sorted(spans, key=lambda s: (s.start, s.end)):
         if text[s.start:s.end] != s.text:
@@ -100,7 +103,7 @@ def _merged(spans: Iterable[Span], text: str) -> tuple[Span, ...]:
         if out and s.start < out[-1].end:
             p = out[-1]
             end = max(p.end, s.end)
-            kind = "email" if "email" in (p.kind, s.kind) else p.kind
+            kind = next((k for k in _PATTERN_TOKENS if k in (p.kind, s.kind)), p.kind)
             ids = tuple(sorted(set(p.person_ids) | set(s.person_ids)))
             out[-1] = Span(p.start, end, text[p.start:end], kind, p.reason, ids)
         else:
