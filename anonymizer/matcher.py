@@ -146,9 +146,11 @@ def _span(text: str, start: int, end: int, vs: list[Variant], reason: str) -> Sp
     return Span(start, end, text[start:end], vs[0].kind, reason, ids)
 
 
-def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None = None) -> Matches:
+def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None = None,
+          phones: re.Pattern | None = None) -> Matches:
     """The names of ``variants`` (the people on shift) in ``text``. ``words`` are the folded common
-    and jargon words; ``None`` means the tracked lists (``wordlists.common_words()``)."""
+    and jargon words; ``None`` means the tracked lists (``wordlists.common_words()``). ``phones``
+    is a ``phones.phone_pattern``; ``None`` means the default countries."""
     if words is None:
         words = common_words()
     norm = normalise(text)
@@ -174,7 +176,7 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
             reason = "ambiguous-word" if word or v.common_word else "fuzzy"
             found.setdefault((a, b, reason), []).append(v)
     patterns = [_email(text, m, found) for m in _EMAIL.finditer(text)]
-    patterns += [p for p in find_phones(text) if not any(_overlap(p, e) for e in patterns)]
+    patterns += [p for p in find_phones(text, phones) if not any(_overlap(p, e) for e in patterns)]
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     spans = patterns + [s for s in spans if not any(_overlap(s, p) for p in patterns)]
     replaced, losers = _resolve([s for s in spans if s.reason not in _HINTS])

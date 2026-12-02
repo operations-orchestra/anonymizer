@@ -124,3 +124,39 @@ def test_a_phone_number_wins_over_a_name_inside_it():
     p = Person(1, "Doe", "Jane", logins=("71234",))
     m = match("tel 71234", variants([p], NO_WORDS), NO_WORDS)
     assert [(s.text, s.kind) for s in m.replaced] == [("71234", "phone")]
+
+
+# --- box 3: the countries are a setting, default Switzerland; France one setting away (Q45) -
+
+from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern  # noqa: E402
+
+FRENCH = "Ask the DOC at 04 50 55 12 34."
+
+
+def test_the_default_country_is_switzerland():
+    assert DEFAULT_COUNTRIES == ("CH",)
+    assert phones("tel 0041 22 555 12 34") == [("0041 22 555 12 34", "phone", "pattern", ())]
+
+
+def test_french_national_numbers_are_one_setting_away():
+    assert phones(FRENCH) == []
+    assert phones(FRENCH, phones=phone_pattern(("CH", "FR"))) == [("04 50 55 12 34", "phone", "pattern", ())]
+    assert phones("0033 4 50 55 12 34", phones=phone_pattern(("FR",))) == \
+        [("0033 4 50 55 12 34", "phone", "pattern", ())]
+
+
+def test_a_country_not_set_keeps_its_national_numbers():
+    assert phones("DOC 076 555 12 34", phones=phone_pattern(("FR",))) == []
+
+
+def test_an_unknown_country_stops_start_up():
+    with pytest.raises(ValueError, match="XX.*CH"):
+        phone_pattern(("XX",))
+
+
+def test_the_anonymizer_takes_the_countries_as_a_setting(directory, shifts):
+    assert Pass1Anonymizer(directory, shifts).anonymize(record(FRENCH)).record.text == FRENCH
+    anon = Pass1Anonymizer(directory, shifts, phone_countries=("CH", "FR"))
+    a = anon.anonymize(record(FRENCH))
+    assert a.record.text == "Ask the DOC at [phone]."
+    assert a.removed == 1

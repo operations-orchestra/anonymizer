@@ -26,6 +26,7 @@ from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
 from anonymizer.model import Pass2Unavailable, SpanModel, StubModel, run_pass2
 from anonymizer.people import PeopleDirectory
+from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern
 from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original
 from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
@@ -67,16 +68,21 @@ def _union(spans: Iterable[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
 class Pass1Anonymizer:
     """Pass 1 (shift list and people directory) followed by Pass 2 (``model``, a stub by default).
 
+    ``phone_countries`` are the countries whose national phone numbers Pass 1 replaces
+    (``phones.phone_pattern``, Q45); numbers written with ``+`` are replaced whatever the country.
+
     The variants of a crew are built once and kept, keyed by the frozenset of ids on shift, for
     the ``cache_size`` crews used last: records arrive roughly in time order, so a few suffice.
     """
 
     def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: Optional[SpanModel] = None,
-                 words: Optional[frozenset[str]] = None, cache_size: int = 64):
+                 words: Optional[frozenset[str]] = None, cache_size: int = 64,
+                 phone_countries: tuple[str, ...] = DEFAULT_COUNTRIES):
         self.people = people
         self.shifts = shifts
         self.model = model if model is not None else StubModel()
         self.words = words if words is not None else common_words()
+        self.phones = phone_pattern(phone_countries)
         self._cache: OrderedDict[frozenset[int], tuple[Variant, ...]] = OrderedDict()
         self._cache_size = max(1, cache_size)
 
@@ -96,7 +102,7 @@ class Pass1Anonymizer:
         """``text`` through both passes, and the stretches of it either pass replaced."""
         if not text:
             return text, ()
-        r1 = pass1(text, match(text, vs, self.words), roles)
+        r1 = pass1(text, match(text, vs, self.words, self.phones), roles)
         found = run_pass2(self.model, r1)
         final, applied = pass2(r1, found, roles)
         counts.add(r1.replaced, roles)
