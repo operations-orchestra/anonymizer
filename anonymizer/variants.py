@@ -1,7 +1,21 @@
 """Variants: the forms a person on shift can be written in (design, "Pass 1"; dev-plan step 6).
 
-``person_variants(person, words)`` lists every form the matcher looks for. Forms are folded
-with ``normalise``, ready to compare with ``normalise(text).text``.
+``person_variants(person, words)`` lists every form the matcher looks for, for one person:
+
+- both name orders, given names spaced (Li-Hua folds to "li hua") or joined, "Family, Given";
+- initial plus family name (L. Yu, L.H. Yu), and given name plus initial (Li Hua Y.);
+- the given name alone, each given name alone, the family name alone with and without its
+  particles (van der Berg, Berg), and each of its ``family_parts`` (Espinoza García → García);
+- nicknames alone and with the family name; spellings and aliases; logins and e-mails.
+
+Every form is folded with ``normalise``, ready to compare with ``normalise(text).text``, except
+**short** forms (3 characters or fewer: Yu, Mo, JD): those keep the directory's capitalisation,
+because the matcher compares them whole-word and case-sensitively in the original text.
+
+Initials are never generated alone; a nickname written as initials (JD, J.D.) has kind
+``initials``. ``fuzzy_ok`` marks single given or family tokens of 5 or more characters (Q4);
+everything from the overlay, logins and e-mails is exact. ``common_word`` marks a form in the
+jargon or English list.
 """
 from __future__ import annotations
 
@@ -21,7 +35,7 @@ __all__ = ["Variant", "person_variants", "variants"]
 class Variant:
     """One form of one person's name, login or e-mail, and how the matcher may use it."""
 
-    form: str              # folded form
+    form: str              # folded form; for a short form, the directory's spelling
     kind: Kind             # name, initials, email or login
     person_id: int         # directory id
     fuzzy_ok: bool = False

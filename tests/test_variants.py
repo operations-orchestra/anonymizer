@@ -250,3 +250,50 @@ def test_variants_of_several_people_in_a_stable_order(directory):
     first = variants(people, NO_WORDS)
     assert first == variants(reversed(people), NO_WORDS)
     assert {v.person_id for v in first} == set(directory.ids())
+
+
+# --- box 6: the full variant sets for Li Hua Yu, Mohammad (with Mo), and van der Berg --------
+# (kind, form, flags): F = fuzzy_ok, S = short, C = common_word. Word list: the tracked one.
+
+def table(person):
+    return {(v.kind, v.form, "F" * v.fuzzy_ok + "S" * v.short + "C" * v.common_word)
+            for v in person_variants(person)}
+
+
+def test_variant_set_li_hua_yu(directory):
+    assert table(directory.get(234567)) == {
+        ("email", "lihua.yu@example.org", ""), ("login", "lyu", "S"),
+        ("name", "Li", "S"), ("name", "Hua", "S"), ("name", "Yu", "S"),
+        ("name", "li hua", ""), ("name", "lihua", "F"),
+        ("name", "li hua yu", ""), ("name", "lihua yu", ""),
+        ("name", "yu li hua", ""), ("name", "yu lihua", ""),
+        ("name", "yu, li hua", ""), ("name", "yu, lihua", ""),
+        ("name", "l yu", ""), ("name", "l. yu", ""),
+        ("name", "lh yu", ""), ("name", "l.h. yu", ""), ("name", "l. h. yu", ""), ("name", "l h yu", ""),
+        ("name", "li hua y", ""), ("name", "li hua y.", ""), ("name", "lihua y", ""), ("name", "lihua y.", ""),
+        ("name", "helen", ""), ("name", "helen yu", ""), ("name", "余丽华", ""),
+    }
+
+
+def test_variant_set_mohammad_with_mo(directory):
+    assert table(directory.get(345678)) == {
+        ("email", "mhaddad@example.org", ""), ("login", "mhaddad", ""),
+        ("name", "mohammad", "F"), ("name", "haddad", "F"),
+        ("name", "mohammad haddad", ""), ("name", "haddad mohammad", ""), ("name", "haddad, mohammad", ""),
+        ("name", "m haddad", ""), ("name", "m. haddad", ""),
+        ("name", "mohammad h", ""), ("name", "mohammad h.", ""),
+        ("name", "Mo", "S"), ("name", "mo haddad", ""),
+        ("name", "muhammad", ""), ("name", "muhamad", ""), ("name", "mohammed", ""),
+    }
+
+
+def test_variant_set_van_der_berg(directory):
+    assert table(directory.get(456789)) == {
+        ("email", "pvdberg@example.org", ""), ("login", "pvanderb", ""),
+        ("name", "pieter", "F"), ("name", "van der berg", ""), ("name", "berg", ""),
+        ("name", "pieter van der berg", ""), ("name", "pieter berg", ""),
+        ("name", "van der berg pieter", ""), ("name", "berg pieter", ""),
+        ("name", "van der berg, pieter", ""), ("name", "berg, pieter", ""),
+        ("name", "p van der berg", ""), ("name", "p. van der berg", ""), ("name", "p berg", ""), ("name", "p. berg", ""),
+        ("name", "pieter v", ""), ("name", "pieter v.", ""), ("name", "pieter b", ""), ("name", "pieter b.", ""),
+    }
