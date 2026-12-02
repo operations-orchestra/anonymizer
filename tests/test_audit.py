@@ -2,6 +2,8 @@
 
 Synthetic records only. The export folder is a pytest ``tmp_path``, never the real ``audit/``.
 """
+import json
+import stat
 from collections import Counter
 
 import pytest
@@ -9,7 +11,7 @@ import pytest
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
-from anonymizer.audit import Traced, sample
+from anonymizer.audit import SAMPLE_FILE, Traced, export, sample
 
 
 def traced(source, i, hints=0, text="x", anonymized_text=None, replaced=()):
@@ -80,3 +82,37 @@ def test_a_sample_larger_than_the_population_takes_everything():
 def test_n_must_not_be_negative():
     with pytest.raises(ValueError):
         sample(population(), n=-1, seed=0, hint_cap=0)
+
+
+# --- box 4: one JSONL line per record, into a git-ignored audit/ folder (Q18, Q19) ---
+
+def test_export_writes_one_line_per_record(tmp_path):
+    s = [traced("elog", 1, text="Called Jane Doe.", anonymized_text="Called [HCAL DOC].", replaced=[(7, 15)]),
+         traced("downtime", 2, text="José paged", anonymized_text="[person] paged", replaced=[(0, 4)])]
+    path = export(s, tmp_path / "audit")
+    assert path == tmp_path / "audit" / SAMPLE_FILE
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(l) for l in lines] == [
+        {"native_id": "1", "source": "elog", "raw": "Called Jane Doe.", "anonymized": "Called [HCAL DOC].",
+         "replaced": [[7, 15]], "marked": [], "wrongly_replaced": []},
+        {"native_id": "2", "source": "downtime", "raw": "José paged", "anonymized": "[person] paged",
+         "replaced": [[0, 4]], "marked": [], "wrongly_replaced": []},
+    ]
+    assert "José" in lines[1]   # written as UTF-8, not escaped
+
+
+def test_export_is_readable_by_its_owner_only(tmp_path):
+    path = export([traced("elog", 1)], tmp_path / "audit")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+
+
+def test_export_goes_only_into_a_folder_named_audit(tmp_path):
+    with pytest.raises(ValueError, match="audit"):
+        export([traced("elog", 1)], tmp_path / "review")
+
+
+def test_export_never_overwrites_a_sample(tmp_path):
+    export([traced("elog", 1)], tmp_path / "audit")
+    with pytest.raises(FileExistsError):
+        export([traced("elog", 2)], tmp_path / "audit")

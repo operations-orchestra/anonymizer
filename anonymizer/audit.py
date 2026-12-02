@@ -13,15 +13,21 @@ same format, so ``score`` runs unchanged (Q20).
 """
 from __future__ import annotations
 
+import json
+import os
 import random
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
 
-__all__ = ["Traced", "sample"]
+__all__ = ["AUDIT_DIR", "SAMPLE_FILE", "Traced", "export", "sample"]
+
+AUDIT_DIR = "audit"           # git-ignored in every repository (Q19)
+SAMPLE_FILE = "sample.jsonl"
 
 
 @dataclass(frozen=True)
@@ -69,3 +75,31 @@ def sample(records: Sequence[Traced], n: int = 200, seed: int = 0, hint_cap: int
     hinted = [t for t in ordered if t.unresolved_hints and _key(t) not in taken]
     chosen += rng.sample(hinted, min(hint_cap, len(hinted)))
     return sorted(chosen, key=_key)
+
+
+def _entry(t: Traced) -> dict:
+    return {"native_id": t.raw.native_id, "source": t.raw.source, "raw": t.raw.text,
+            "anonymized": t.anonymized.record.text, "replaced": [list(r) for r in t.replaced],
+            "marked": [], "wrongly_replaced": []}
+
+
+def export(records: Sequence[Traced], dir: os.PathLike | str) -> Path:
+    """Write ``records`` to ``dir/sample.jsonl``, one JSON object per line, for review (Q18).
+
+    The file holds raw text, so it goes only into a folder named ``audit`` (git-ignored, Q19),
+    readable by its owner only, and never over an existing sample, which may hold reviews.
+    Returns the file's path.
+    """
+    folder = Path(dir)
+    if folder.name != AUDIT_DIR:
+        raise ValueError(f"the audit sample holds raw text: write it only into a folder named "
+                         f"{AUDIT_DIR!r} (git-ignored), not {folder.name!r}")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    path = folder / SAMPLE_FILE
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # FileExistsError if present
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        for t in records:
+            f.write(json.dumps(_entry(t), ensure_ascii=False) + "\n")
+    path.chmod(0o600)
+    return path
