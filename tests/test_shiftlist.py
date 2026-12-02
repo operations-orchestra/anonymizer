@@ -509,3 +509,14 @@ def test_the_same_folder_through_a_symlink_is_read_once(folders, people, reads, 
     with pytest.warns(UserWarning):
         loaded = ShiftList.load(people, folders[0], link)
     assert len(reads) == len(loaded.shifts) == 1
+
+
+# --- Box 5: messages shared by both folders say "shift or on-call file" ---------------------
+
+@pytest.mark.parametrize("folder", [0, 1], ids=["shift folder", "on-call folder"])
+@pytest.mark.parametrize("name, text", [("a.yaml", "- not a mapping\n"), ("a.yml", shift())])
+def test_shared_messages_name_both_kinds_of_file(folders, people, folder, name, text):
+    write(folders[folder], name, text)
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, *folders)
+    assert "shift or on-call file" in err.value.message

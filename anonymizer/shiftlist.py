@@ -39,7 +39,7 @@ ONCALL_ENV = "ORCHESTRA_ONCALL"
 
 
 class ShiftFileError(DataFileError):
-    """A shift file (or the shift-list folder) is invalid. Start-up stops: a silently skipped
+    """A shift or on-call file (or the shift-list or on-call folder) is invalid. Start-up stops: a silently skipped
     shift would leak names (design, "Validation"). The message starts with ``<path>:<line>:``."""
 
 
@@ -157,7 +157,7 @@ def _posting(file: YamlFile, node, people: PeopleDirectory) -> Posting:
 
 def _read_shift(path: Path, people: PeopleDirectory) -> Shift:
     file = YamlFile(path, ShiftFileError)
-    fields = _fields(file, file.root, FIELDS, "a shift file")
+    fields = _fields(file, file.root, FIELDS, "a shift or on-call file")
     start, end = _local_time(file, fields["start"]), _local_time(file, fields["end"])
     zone = _timezone(file, fields["timezone"])
     if not start < end:
@@ -181,7 +181,7 @@ def _yaml_files(path: os.PathLike | str | None, env: str, folder_name: str,
     if not folder.is_dir():
         raise ShiftFileError(folder, 0, f"not a folder (the {folder_name} folder)")
     for p in sorted(folder.rglob("*.yml")):
-        raise ShiftFileError(p, 0, "shift files must end in .yaml; rename it to .yaml so it is read")
+        raise ShiftFileError(p, 0, "shift or on-call files must end in .yaml; rename it to .yaml so it is read")
     files = sorted(p for p in folder.rglob("*.yaml") if p.is_file())
     if not files:
         raise ShiftFileError(folder, 0, f"no *.yaml {kind} files in this folder")
