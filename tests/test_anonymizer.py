@@ -159,3 +159,19 @@ def test_the_cache_is_bounded(directory, shifts, builds):
     for t in (MORNING, EVENING, MORNING):
         anon.anonymize(record("x", t_event=t, t_recorded=t))
     assert len(builds) == 3
+
+
+# --- box 3: the trace counts the hints Pass 2 left unresolved, for the audit sample ---
+
+def test_trace_counts_unresolved_hints(directory, shifts):
+    text = "The tracker tripped. Mark the run bad."          # Mark at a sentence start: a hint
+    t = Pass1Anonymizer(directory, shifts).trace(record(text, t_event=EVENING, t_recorded=EVENING))
+    assert t.unresolved_hints == 1 and t.raw.text == text
+    assert t.anonymized.record.text == text
+
+
+def test_a_hint_pass2_covers_is_resolved(directory, shifts):
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark"))
+    t = anon.trace(record("The tracker tripped. Mark the run bad.", t_event=EVENING, t_recorded=EVENING))
+    assert t.unresolved_hints == 0
+    assert t.anonymized.record.text == "The tracker tripped. [person] the run bad."

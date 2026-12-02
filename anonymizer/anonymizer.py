@@ -19,6 +19,7 @@ from typing import Iterable, Mapping, Optional
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
+from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
 from anonymizer.model import SpanModel, StubModel, run_pass2
 from anonymizer.people import PeopleDirectory
@@ -38,6 +39,7 @@ class _Counts:
     replaced: int = 0
     removed: int = 0
     found_by_model: int = 0
+    unresolved_hints: int = 0
 
     def add(self, spans: Iterable[Span], roles: Roles, by_model: bool = False) -> None:
         for s in spans:
@@ -75,23 +77,34 @@ class Pass1Anonymizer:
             self._cache.popitem(last=False)
         return vs
 
-    def _rewrite(self, text: str, vs: tuple[Variant, ...], roles: Roles, counts: _Counts) -> str:
+    def _rewrite(self, text: str, vs: tuple[Variant, ...], roles: Roles,
+                 counts: _Counts) -> tuple[str, tuple[tuple[int, int], ...]]:
+        """``text`` through both passes, and the stretches of it either pass replaced."""
         if not text:
-            return text
+            return text, ()
         r1 = pass1(text, match(text, vs, self.words), roles)
         found = run_pass2(self.model, r1)
         final, applied = pass2(r1, found, roles)
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
-        return final
+        counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)
+                                       for h in r1.hints)
+        return final, tuple((s.start, s.end) for s in r1.replaced)
 
-    def anonymize(self, record: RawRecord) -> Anonymized:
+    def trace(self, record: RawRecord) -> Traced:
+        """``anonymize``, with what the audit needs besides: the stretches of the raw text that
+        were replaced, and the number of hints Pass 2 left unresolved."""
         roles = self.shifts.on_shift_any(record.t_event, record.t_recorded)
         vs = self._variants(roles)
         at_recorded = self.shifts.on_shift(record.t_recorded)
         stripped, author_role = strip_author(record, at_recorded, [v for v in vs if v.person_id in at_recorded])
         counts = _Counts()
-        rewrite = lambda s: self._rewrite(s, vs, roles, counts)  # noqa: E731
-        out = dataclasses.replace(stripped, text=rewrite(record.text),
-                                  fields=rewrite_fields(record.fields, rewrite))
-        return Anonymized(out, author_role, counts.replaced, counts.removed, counts.found_by_model)
+        text, replaced = self._rewrite(record.text, vs, roles, counts)
+        fields = rewrite_fields(record.fields, lambda s: self._rewrite(s, vs, roles, counts)[0])
+        out = dataclasses.replace(stripped, text=text, fields=fields)
+        anonymized = Anonymized(out, author_role, counts.replaced, counts.removed, counts.found_by_model)
+        return Traced(record, anonymized, replaced, counts.unresolved_hints)
+
+    def anonymize(self, record: RawRecord) -> Anonymized:
+        """Both passes on ``record``. Raises ``Pass2Unavailable`` when Pass 2 fails (Q16)."""
+        return self.trace(record).anonymized
