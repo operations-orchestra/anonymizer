@@ -1,0 +1,241 @@
+"""Step 8 (Replacement and fields): rewriting text, fields and the author.
+
+Synthetic people only: the ones in ``fixtures/people.example.yaml`` and its overlay, or built
+here. Roles are given as ``on_shift`` would return them. The word list is passed in.
+"""
+import pytest
+
+from adapters.base import RawRecord
+
+from anonymizer.matcher import Matches, match
+from anonymizer.people import Person, YamlPeopleDirectory
+from anonymizer.replace import author_role, pass1, pass2, rewrite_fields, strip_author
+from anonymizer.types import Span
+from anonymizer.variants import variants
+
+NO_WORDS = frozenset()
+JANE, LI_HUA, MOHAMMAD, PIETER, MARK = 123456, 234567, 345678, 456789, 567890
+ROLES = {JANE: ("HCAL DOC",), LI_HUA: ("DQM shifter",), MOHAMMAD: ("DQM shifter", "DCS shifter"),
+         PIETER: ("Shift leader",), MARK: ("Tracker DOC",)}
+
+
+@pytest.fixture(scope="module")
+def directory(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"),
+                               fixture_path("people.overlay.example.yaml"))
+
+
+@pytest.fixture(scope="module")
+def on_shift(directory):
+    return variants([directory.get(i) for i in ROLES], NO_WORDS)
+
+
+def run(text, vs, words=NO_WORDS, roles=ROLES):
+    return pass1(text, match(text, vs, words), roles)
+
+
+# --- box 1: Pass 1 applies its spans to the original text; hints are mapped into the result ---
+
+def test_names_become_roles(on_shift):
+    r = run("Called Jane Doe and Li Hua Yu about HBP02.", on_shift)
+    assert r.text == "Called [HCAL DOC] and [DQM shifter] about HBP02."
+    assert [s.text for s in r.replaced] == ["Jane Doe", "Li Hua Yu"]
+
+
+def test_replaced_spans_keep_their_original_offsets(on_shift):
+    text = "Jane Doe, then Li Hua Yu."
+    r = run(text, on_shift)
+    assert [text[s.start:s.end] for s in r.replaced] == ["Jane Doe", "Li Hua Yu"]
+
+
+def test_hints_are_mapped_into_the_rewritten_text(directory):
+    words = frozenset({"mark"})
+    vs = variants([directory.get(JANE), directory.get(MARK)], words)
+    r = run("Jane Doe paged. Mark the run bad, said Mohammad.", vs, words)
+    assert r.text == "[HCAL DOC] paged. Mark the run bad, said Mohammad."
+    (h,) = r.hints
+    assert (h.text, h.reason) == ("Mark", "common-word")
+    assert r.text[h.start:h.end] == "Mark"
+
+
+def test_offsets_after_several_replacements_of_different_lengths(on_shift):
+    text = "Straße ﬁx: Mo, then Li Hua Yu, then Pieter van der Berg; next, Jane."
+    vs = on_shift
+    m = match(text, vs, NO_WORDS)
+    # a hint placed by hand after all the replacements: "next"
+    at = text.index("next")
+    hint = Span(at, at + 4, "next", "name", "model")
+    r = pass1(text, Matches(m.replaced, (hint,)), ROLES)
+    assert r.text == ("Straße ﬁx: [DQM shifter/DCS shifter], then [DQM shifter], "
+                      "then [Shift leader]; next, [HCAL DOC].")
+    (h,) = r.hints
+    assert r.text[h.start:h.end] == "next"
+
+
+def test_no_matches_leave_the_text_unchanged(on_shift):
+    r = run("HB occupancy fine.", on_shift)
+    assert (r.text, r.replaced, r.hints) == ("HB occupancy fine.", (), ())
+
+
+# --- box 2: Pass 2's spans are applied to the rewritten text ---------------------------------
+
+def model_span(text, sub, kind="name", ids=(), nth=0):
+    at = -1
+    for _ in range(nth + 1):
+        at = text.index(sub, at + 1)
+    return Span(at, at + len(sub), sub, kind, "model", ids)
+
+
+def test_pass2_spans_index_the_rewritten_text(on_shift):
+    r = run("Jane Doe met Ola Nordmann and Kari at P5.", on_shift)
+    assert r.text == "[HCAL DOC] met Ola Nordmann and Kari at P5."
+    text, applied = pass2(r, [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Kari")], ROLES)
+    assert text == "[HCAL DOC] met [person] and [person] at P5."
+    assert [s.text for s in applied] == ["Ola Nordmann", "Kari"]
+
+
+def test_a_pass2_span_linked_to_someone_on_shift_gets_their_role(on_shift):
+    r = run("Asked Mr. H. about it.", on_shift)
+    text, _ = pass2(r, [model_span(r.text, "Mr. H.", ids=(MOHAMMAD,))], ROLES)
+    assert text == "Asked [DQM shifter/DCS shifter] about it."
+
+
+def test_overlapping_pass2_spans_merge(on_shift):
+    r = run("Ola Nordmann called.", on_shift)
+    spans = [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Nordmann called")]
+    text, applied = pass2(r, spans, ROLES)
+    assert text == "[person]."
+    assert [s.text for s in applied] == ["Ola Nordmann called"]
+
+
+def test_a_pass2_span_that_does_not_fit_the_text_is_refused(on_shift):
+    r = run("Ola Nordmann called.", on_shift)
+    with pytest.raises(ValueError):
+        pass2(r, [Span(0, 3, "Kar", "name", "model")], ROLES)
+    with pytest.raises(ValueError):
+        pass2(r, [Span(15, 30, "x" * 15, "name", "model")], ROLES)
+
+
+def test_no_pass2_spans_leave_the_text_unchanged(on_shift):
+    r = run("Jane Doe called.", on_shift)
+    assert pass2(r, [], ROLES) == ("[HCAL DOC] called.", ())
+
+
+# --- box 3: tokens [role], [r1/r2], [role]'s, [person], [email] ------------------------------
+
+@pytest.mark.parametrize("text, out", [
+    ("Asked Jane Doe.", "Asked [HCAL DOC]."),
+    ("Asked Mohammad.", "Asked [DQM shifter/DCS shifter]."),
+    ("Asked Jane's crew.", "Asked [HCAL DOC]'s crew."),
+    ("Asked Jane’s crew.", "Asked [HCAL DOC]’s crew."),
+    ("Asked Mark Ellis' crew.", "Asked [Tracker DOC]'s crew."),
+    ("cc jdoe@example.org, ops@lists.example.net", "cc [email], [email]"),
+    ("Jane's mail jdoe@example.org's inbox", "[HCAL DOC]'s mail [email]'s inbox"),
+])
+def test_tokens(on_shift, text, out):
+    assert run(text, on_shift).text == out
+
+
+def test_a_person_with_no_role_on_shift_is_person(on_shift):
+    roles = {i: r for i, r in ROLES.items() if i != JANE}
+    assert run("Asked Jane Doe.", on_shift, roles=roles).text == "Asked [person]."
+
+
+def test_pass2_writes_the_same_tokens(on_shift):
+    r = run("Ola's plot, sent by ola at example dot org.", on_shift)   # no address for the regex
+    spans = [model_span(r.text, "Ola"), model_span(r.text, "ola at example dot org", kind="email")]
+    text, _ = pass2(r, spans, ROLES)
+    assert text == "[person]'s plot, sent by [email]."
+
+
+# --- box 4: every string value in fields, recursively; keys are not scanned -----------------
+
+def test_nested_string_values_are_rewritten(on_shift):
+    fields = {
+        "Jane Doe": "signed by Jane Doe",                       # the key stays as it is
+        "crew": ["Li Hua Yu", {"oncall": "Mo", "pager": 4711}],
+        "pair": ("Pieter van der Berg", None, 3.5, True),
+        "empty": {},
+    }
+    out = rewrite_fields(fields, lambda t: run(t, on_shift).text)
+    assert out == {
+        "Jane Doe": "signed by [HCAL DOC]",
+        "crew": ["[DQM shifter]", {"oncall": "[DQM shifter/DCS shifter]", "pager": 4711}],
+        "pair": ("[Shift leader]", None, 3.5, True),
+        "empty": {},
+    }
+
+
+def test_the_fields_are_not_changed_in_place(on_shift):
+    fields = {"crew": ["Jane Doe"]}
+    rewrite_fields(fields, lambda t: run(t, on_shift).text)
+    assert fields == {"crew": ["Jane Doe"]}
+
+
+# --- box 5: author → None, with author_role from on_shift(t_recorded) ------------------------
+
+@pytest.mark.parametrize("author, role", [
+    ("Jane Doe", "HCAL DOC"),
+    ("  doe, jane ", "HCAL DOC"),                     # folded and stripped
+    ("mhaddad", "DQM shifter/DCS shifter"),           # a login; several roles joined (Q21)
+    ("jdoe@example.org", "HCAL DOC"),                  # an e-mail
+    ("Yu", "DQM shifter"),                             # a short name, as the directory writes it
+])
+def test_the_author_role(on_shift, author, role):
+    assert author_role(author, ROLES, on_shift) == role
+
+
+@pytest.mark.parametrize("author", [None, "", "Ola Nordmann", "Jane Doe and Mo", "Hadad", "yu"])
+def test_an_author_that_is_no_one_on_shift_has_no_role(on_shift, author):
+    # Unknown, two people, a misspelling (no fuzzy matching here), a short name in the wrong case.
+    assert author_role(author, ROLES, on_shift) is None
+
+
+def test_an_author_not_on_shift_has_no_role(on_shift):
+    roles = {i: r for i, r in ROLES.items() if i != JANE}
+    assert author_role("Jane Doe", roles, on_shift) is None
+
+
+def test_a_common_word_author_is_still_the_person(directory):
+    words = frozenset({"mark"})
+    vs = variants([directory.get(MARK)], words)
+    assert author_role("Mark", ROLES, vs) == "Tracker DOC"
+
+
+def test_a_shared_name_author_gets_the_shared_roles(directory):
+    jane2 = Person(id=31, familyname="Ito", givenname="Jane")
+    vs = variants([directory.get(JANE), jane2], NO_WORDS)
+    assert author_role("Jane", {JANE: ("HCAL DOC", "DQM shifter"), 31: ("DQM shifter",)}, vs) == "DQM shifter"
+    assert author_role("Jane", {JANE: ("HCAL DOC",), 31: ("DQM shifter",)}, vs) is None
+
+
+def test_strip_author(on_shift):
+    rec = RawRecord(source="elog", native_id="4711", t_event=10, t_recorded=20,
+                    text="HB fine.", author="Jane Doe", fields={"k": "v"})
+    out, role = strip_author(rec, ROLES, on_shift)
+    assert role == "HCAL DOC"
+    assert out.author is None
+    assert (out.text, out.fields, out.native_id) == ("HB fine.", {"k": "v"}, "4711")
+    assert rec.author == "Jane Doe"
+
+
+# --- box 6: offsets after several replacements, end to end -----------------------------------
+
+def test_offsets_through_both_passes(directory):
+    words = frozenset({"mark"})
+    vs = variants([directory.get(i) for i in ROLES], words)
+    text = ("Mark checked. Jane’s plot (jdoe@example.org) shows Ellis' HV; "
+            "Kari said Mohamed's fix works.\nMark: ok, cc Li Hua Yu.")
+    r = run(text, vs, words)
+    assert r.text == ("Mark checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; "
+                      "Kari said [DQM shifter/DCS shifter]'s fix works.\nMark: ok, cc [DQM shifter].")
+    assert [(h.text, h.reason) for h in r.hints] == [("Mark", "common-word"), ("Mark", "common-word")]
+    for h in r.hints:
+        assert r.text[h.start:h.end] == h.text
+    # Pass 2 decides both Marks are the person, and finds Kari.
+    found = [Span(h.start, h.end, h.text, "name", "model", h.person_ids) for h in r.hints]
+    found.append(model_span(r.text, "Kari"))
+    final, applied = pass2(r, found, ROLES)
+    assert final == ("[Tracker DOC] checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; "
+                     "[person] said [DQM shifter/DCS shifter]'s fix works.\n[Tracker DOC]: ok, cc [DQM shifter].")
+    assert len(applied) == 3

@@ -281,13 +281,27 @@ def spans(ss):
 def test_the_leftmost_wins_between_equal_lengths():
     m = match("Anna Kovacs Lind left.", variants([ANNA, BELA], NO_WORDS), NO_WORDS)
     assert spans(m.replaced) == [("Anna Kovacs", "exact", (1,)), ("Lind", "exact", (2,))]
-    assert spans(m.hints) == [("Kovacs Lind", "overlap", (2,))]
+    assert m.hints == ()   # the loser "Kovacs Lind" lies wholly in replaced spans: nothing left
 
 
 def test_the_longest_wins():
     m = match("Anna Kovacs Lindgren left.", variants([ANNA, GRETA], NO_WORDS), NO_WORDS)
     assert spans(m.replaced) == [("Anna", "exact", (1,)), ("Kovacs Lindgren", "exact", (3,))]
-    assert spans(m.hints) == [("Anna Kovacs", "overlap", (1,))]
+    assert m.hints == ()
+
+
+def test_a_loser_keeps_only_the_part_nothing_replaced():
+    lena = Person(id=4, familyname="Yu", givenname="Lena")
+    ivo = Person(id=5, familyname="Marsh", givenname="Ivo", nicknames=("Yu",))
+    m = match("Ask L. Yu Marsh now.", variants([lena, ivo], NO_WORDS), NO_WORDS)
+    assert spans(m.replaced) == [("Yu Marsh", "exact", (5,))]
+    assert [(h.start, h.text, h.reason, h.person_ids) for h in m.hints] == [(4, "L", "overlap", (4,))]
+
+
+def test_hints_never_overlap_a_replaced_span(on_shift):
+    text = "Jane Doe Yu Li Hua Yu Mohammad Haddad Mo Mark Ellis Pieter van der Berg"
+    m = match(text, on_shift, NO_WORDS)
+    assert not any(h.start < r.end and r.start < h.end for h in m.hints for r in m.replaced)
 
 
 def test_a_match_within_the_winner_is_not_a_hint():
