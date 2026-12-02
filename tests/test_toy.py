@@ -90,3 +90,27 @@ def test_main_prints_the_score(toy_set, people, capsys):
     out = capsys.readouterr().out
     assert "recall 0.500 (2/4 marked occurrences)" in out
     assert "over-redaction 0.333 (1/3 replacements)" in out
+
+
+# --- box 4: the Pass 1 report over every record: replaced, hints, misses, false positives ---
+
+def test_the_report_lists_misses_and_false_positives(toy_set, people):
+    r = toy.report(toy_set, *people)
+    assert (r.records, r.replaced) == (4, 3)
+    assert r.hints == 1                                                   # "Mark confirmed."
+    assert r.misses == (("elog", "2", "Mark"), ("elog", "3", "Pieter van der Berg"))
+    assert r.false_positives == (("elog", "4", "Li Hua Yu"),)
+    assert r.marked == 4
+
+
+def test_the_report_needs_no_audit_folder(toy_set, people):
+    toy.report(toy_set, *people)
+    assert not (toy_set / "audit").exists()
+
+
+def test_main_prints_the_report(toy_set, people, capsys):
+    toy.main([str(toy_set), "--people", str(people[0])])
+    out = capsys.readouterr().out
+    assert "Pass 1 on 4 records: 3 replaced, 1 unresolved hints, 2 of 4 marked occurrences missed, 1 false positives" in out
+    assert "miss: elog 3: 'Pieter van der Berg'" in out
+    assert "false positive: elog 4: 'Li Hua Yu'" in out

@@ -11,6 +11,10 @@ A toy set is what ``orchestra synth --people people.example.yaml`` writes into i
 ``audit.score``, unchanged. Because the marks list every inserted name, any replaced stretch
 that covers none of them is listed as wrongly replaced.
 
+``report`` runs Pass 1 (and the stub Pass 2) on every record and lists what went wrong, name by
+name: the marked occurrences left in the text (misses) and the replacements of no marked name
+(false positives). The toy set is synthetic, so the names may be printed.
+
     python -m anonymizer.toy OUT --people people.example.yaml [--overlay people.overlay.example.yaml]
 
 Only synthetic ``*.example.yaml`` people files are accepted.
@@ -21,17 +25,20 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence
 
 from adapters.base import RawRecord
 
 from anonymizer.anonymizer import Pass1Anonymizer
-from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _occurrences, score
+from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occurrences, score
+from anonymizer.model import Pass2Unavailable
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.shiftlist import ShiftList
 
-__all__ = ["MARKS_FILE", "RECORDS_FILE", "SHIFTLIST_DIR", "apply_marks", "load_records", "main", "run"]
+__all__ = ["MARKS_FILE", "RECORDS_FILE", "SHIFTLIST_DIR", "Pass1Report", "apply_marks", "load_records",
+           "main", "report", "run"]
 
 RECORDS_FILE = "source/raw_text/records.jsonl"
 SHIFTLIST_DIR = "source/shiftlist.example"
@@ -66,8 +73,7 @@ def apply_marks(audit_dir: os.PathLike | str, marks: os.PathLike | str) -> int:
     """Fill ``marked`` and ``wrongly_replaced`` in ``audit_dir/sample.jsonl`` from the generator's
     marks, as a reviewer would. A sampled record with no marks line stops it. Returns the number
     of entries filled."""
-    with open(marks, encoding="utf-8") as f:
-        by_key = {(m["source"], m["native_id"]): m["marked"] for m in map(json.loads, filter(str.strip, f))}
+    by_key = _marks(Path(marks))
     path = Path(audit_dir) / SAMPLE_FILE
     entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
     for e in entries:
@@ -106,6 +112,64 @@ def run(toy_set: os.PathLike | str, people: os.PathLike | str, overlay: Optional
     return score(audit_dir)
 
 
+Found = tuple[tuple[str, str, str], ...]      # (source, native_id, text)
+
+
+@dataclass(frozen=True)
+class Pass1Report:
+    """Pass 1 on every record of a toy set, measured against the generator's marks."""
+
+    records: int
+    held_back: int          # records Pass 2 held back (none with the stub)
+    replaced: int           # replaced stretches, both passes
+    hints: int              # Pass 1 hints no Pass 2 span resolved
+    marked: int             # occurrences of marked names in the raw text
+    misses: Found           # marked occurrences not covered by a replaced stretch
+    false_positives: Found  # replaced stretches over no marked name
+
+    def __str__(self) -> str:
+        lines = [f"Pass 1 on {self.records} records: {self.replaced} replaced, {self.hints} unresolved hints, "
+                 f"{len(self.misses)} of {self.marked} marked occurrences missed, "
+                 f"{len(self.false_positives)} false positives"
+                 + (f", {self.held_back} held back" if self.held_back else "")]
+        lines += [f"  miss: {s} {i}: {t!r}" for s, i, t in self.misses]
+        lines += [f"  false positive: {s} {i}: {t!r}" for s, i, t in self.false_positives]
+        return "\n".join(lines)
+
+
+def _marks(path: Path) -> dict[tuple[str, str], list[str]]:
+    with open(path, encoding="utf-8") as f:
+        return {(m["source"], m["native_id"]): m["marked"] for m in map(json.loads, filter(str.strip, f))}
+
+
+def report(toy_set: os.PathLike | str, people: os.PathLike | str,
+           overlay: Optional[os.PathLike | str] = None) -> Pass1Report:
+    """Pass 1 on every record of the toy set; nothing is written."""
+    out = Path(toy_set)
+    anon = _anonymizer(out, people, overlay)
+    marks = _marks(out / MARKS_FILE)
+    held = replaced = hints = marked = 0
+    misses: list[tuple[str, str, str]] = []
+    wrong: list[tuple[str, str, str]] = []
+    records = load_records(out / RECORDS_FILE)
+    for r in records:
+        try:
+            t = anon.trace(r)
+        except Pass2Unavailable:
+            held += 1
+            continue
+        names = marks.get((r.source, r.native_id), [])
+        replaced += len(t.replaced)
+        hints += t.unresolved_hints
+        for name in dict.fromkeys(names):
+            for a, b in _occurrences(r.text, name):
+                marked += 1
+                if not _covered(r.text, a, b, t.replaced):
+                    misses.append((r.source, r.native_id, name))
+        wrong += [(r.source, r.native_id, w) for w in _wrong(r.text, t.replaced, names)]
+    return Pass1Report(len(records), held, replaced, hints, marked, tuple(misses), tuple(wrong))
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m anonymizer.toy", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -120,6 +184,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     s = run(args.toy_set, args.people, args.overlay, n=args.n, seed=args.seed, hint_cap=args.hint_cap,
             force=args.force)
     print(s)
+    print(report(args.toy_set, args.people, args.overlay))
     return 0
 
 
