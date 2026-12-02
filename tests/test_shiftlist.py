@@ -270,3 +270,61 @@ def test_the_example_has_a_gap(example):
 
 def test_the_example_lists_only_synthetic_people(example, people):
     assert {pid for s in example.shifts for p in s.crew for pid in p.people} <= people.ids()
+
+
+# --- Box 7: the plan's test list, on the tracked example -----------------------------------
+# Times below are UTC; Zurich is UTC+1 in March 2040. Morning 06:00-14:00Z, evening
+# 13:00-21:00Z, next morning 06:00Z on 2040-03-02. Each invalid case is in INVALID (box 2).
+
+def test_example_hand_over_union(example):
+    assert example.on_shift(utc("2040-03-01T13:30")) == {
+        JANE: ("DQM shifter", "DCS shifter"), LIHUA: ("HCAL DOC",),
+        MO: ("DQM shifter",), MARK: ("Shift leader",)}
+
+
+def test_example_gap_nobody_on_shift(example):
+    assert example.on_shift(utc("2040-03-02T00:00")) == {}
+
+
+@pytest.mark.parametrize("t, ids", [
+    ("2040-03-01T05:59:59", set()),               # just before the first shift
+    ("2040-03-01T06:00:00", {JANE, LIHUA}),       # morning start: closed
+    ("2040-03-01T13:00:00", {JANE, LIHUA, MO, MARK}),  # evening start, inside the morning
+    ("2040-03-01T14:00:00", {JANE, LIHUA, MO, MARK}),  # morning end: closed
+    ("2040-03-01T14:00:01", {MO, MARK}),          # just after the morning
+    ("2040-03-01T21:00:00", {MO, MARK}),          # evening end: closed
+    ("2040-03-01T21:00:01", set()),               # the gap begins
+    ("2040-03-02T05:59:59", set()),               # the gap ends
+    ("2040-03-02T06:00:00", {PIETER, LIHUA}),     # next morning start
+])
+def test_example_boundary_instants(example, t, ids):
+    assert set(example.on_shift(utc(t))) == ids
+
+
+def test_touching_shifts_share_their_boundary_instant(tmp_path, people):
+    write(tmp_path, "a.yaml", shift("2040-03-01T07:00", "2040-03-01T15:00", crew=crew((["DQM shifter"], [JANE]))))
+    write(tmp_path, "b.yaml", shift("2040-03-01T15:00", "2040-03-01T23:00", crew=crew((["DQM shifter"], [MO]))))
+    assert ShiftList.load(people, tmp_path).on_shift(utc("2040-03-01T14:00")) == {
+        JANE: ("DQM shifter",), MO: ("DQM shifter",)}
+
+
+def test_example_same_person_with_different_roles_in_two_iovs(example):
+    day1, day2 = utc("2040-03-01T10:00"), utc("2040-03-02T10:00")
+    assert example.on_shift(day1)[LIHUA] == ("HCAL DOC",)
+    assert example.on_shift(day2)[LIHUA] == ("Run coordinator",)
+    assert example.on_shift_any(day1, day2)[LIHUA] == ("HCAL DOC", "Run coordinator")
+
+
+def test_example_q1_event_and_recorded_times(example):
+    # A record written in the evening about something seen in the morning.
+    t_event, t_recorded = utc("2040-03-01T07:00"), utc("2040-03-01T20:00")
+    assert set(example.on_shift_any(t_event, t_recorded)) == {JANE, LIHUA, MO, MARK}
+    assert set(example.on_shift(t_recorded)) == {MO, MARK}  # author_role uses t_recorded only
+
+
+def test_one_invalid_file_among_valid_ones_stops_start_up(tmp_path, people, fixture_path):
+    import shutil
+    shutil.copytree(fixture_path("shiftlist.example"), tmp_path / "list")
+    write(tmp_path / "list", "2040-03-03_morning.yaml", shift(crew=crew((["DQM shifter"], [999999]))))
+    with pytest.raises(ShiftFileError, match="2040-03-03_morning.yaml:6: id 999999"):
+        ShiftList.load(people, tmp_path / "list")
