@@ -5,6 +5,7 @@ with ``normalise``, ready to compare with ``normalise(text).text``.
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -62,6 +63,40 @@ def _given_initials(given: str) -> set[str]:
     return out
 
 
+SHORT = 3  # a form of this many characters or fewer is matched whole-word, case-sensitively
+
+
+def _is_short(form: str) -> bool:
+    """3 characters or fewer, in a script with capital letters. A form with no cased letter (余丽华)
+    has no capitalisation to keep, so it stays an ordinary exact form."""
+    return len(form) <= SHORT and any(c.islower() for c in form)
+
+
+def _directory_spellings(person: Person) -> dict[str, set[str]]:
+    """For each folded word of the person's entries, the words as the directory writes them."""
+    out: dict[str, set[str]] = {}
+    sources = (person.givenname, person.familyname) + person.nicknames + person.spellings \
+        + person.aliases + person.logins
+    for source in sources:
+        for word in {source.strip(), *_words(source)}:
+            for folded in variant_forms(word):
+                out.setdefault(folded, set()).add(unicodedata.normalize("NFC", word))
+    return out
+
+
+def _words(source: str) -> list[str]:
+    """The words of a directory entry, split where normalisation puts a space (hyphens, spaces)."""
+    folded = normalise(source)
+    out, start = [], 0
+    for i, ch in enumerate(folded.text + " "):
+        if ch == " ":
+            if start < i:
+                a, b = folded.to_original(start, i)
+                out.append(source[a:b])
+            start = i + 1
+    return out
+
+
 def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]:
     found: set[tuple[str, str]] = set()
 
@@ -98,7 +133,16 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
         add(normalise(login).text, "login")
     for email in person.emails:
         add(normalise(email).text, "email")
-    return frozenset(Variant(form, kind, person.id) for form, kind in found)
+
+    spellings = _directory_spellings(person)
+    out: set[Variant] = set()
+    for form, kind in found:
+        if _is_short(form):
+            for cased in spellings.get(form, {form}):
+                out.add(Variant(cased, kind, person.id, short=True))
+        else:
+            out.add(Variant(form, kind, person.id))
+    return frozenset(out)
 
 
 def variants(people: Iterable[Person], words: frozenset[str]) -> tuple[Variant, ...]:

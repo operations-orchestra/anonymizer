@@ -150,3 +150,34 @@ def test_what_counts_as_initials(nick):
 def test_a_capitalised_nickname_is_a_name():
     p = Person(id=11, familyname="Doe", givenname="Jane", nicknames=("Jo",))
     assert {v.kind for v in person_variants(p, NO_WORDS) if v.form in {"Jo", "jo"}} == {"name"}
+
+
+# --- box 3: short = 3 characters or fewer, capitalisation as in the directory, never fuzzy ----
+
+def short_forms(person):
+    return {v.form for v in person_variants(person, NO_WORDS) if v.short}
+
+
+def test_short_names_keep_the_directory_capitalisation():
+    assert {"Li", "Hua", "Yu"} <= short_forms(LI_HUA)
+    assert not {"li", "hua", "yu"} & forms(LI_HUA)
+
+
+def test_short_nickname_login_and_initials(directory):
+    assert "Mo" in short_forms(directory.get(345678))
+    assert "lyu" in short_forms(directory.get(234567))
+    assert "JD" in short_forms(directory.get(123456))
+
+
+def test_longer_forms_are_not_short():
+    assert not any(v.short for v in person_variants(LI_HUA, NO_WORDS) if len(v.form) > 3)
+
+
+def test_a_form_in_a_script_without_case_is_not_short(directory):
+    v = by_form(directory.get(234567))["余丽华"]
+    assert not any(x.short for x in v)
+
+
+def test_short_forms_are_never_fuzzy(directory):
+    for pid in directory.ids():
+        assert not any(v.short and v.fuzzy_ok for v in person_variants(directory.get(pid), NO_WORDS))
