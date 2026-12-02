@@ -520,3 +520,38 @@ def test_shared_messages_name_both_kinds_of_file(folders, people, folder, name, 
     with pytest.raises(ShiftFileError) as err:
         ShiftList.load(people, *folders)
     assert "shift or on-call file" in err.value.message
+
+
+# --- Box 8: the plan's test list for on-call, on the tracked examples ----------------------
+# Times are UTC. The on-call hand-over is 2040-03-05 09:00 Zurich = 08:00Z.
+
+@pytest.fixture(scope="module")
+def with_oncall(people, fixture_path):
+    return ShiftList.load(people, fixture_path("shiftlist.example"), fixture_path("oncall.example"))
+
+
+@pytest.mark.parametrize("t, on", [
+    ("2040-03-05T07:59:59", {INGRID: ("HCAL on-call",)}),
+    ("2040-03-05T08:00:00", {INGRID: ("HCAL on-call",), PIETER: ("HCAL on-call",)}),   # closed: both
+    ("2040-03-05T08:00:01", {PIETER: ("HCAL on-call",)}),
+])
+def test_oncall_hand_over_at_the_week_boundary(with_oncall, t, on):
+    assert with_oncall.on_shift(utc(t)) == on
+
+
+def test_oncall_gap_nobody_on_call(with_oncall):
+    assert with_oncall.on_shift(utc("2040-03-12T08:00:01")) == {}
+    assert with_oncall.on_shift(utc("2040-03-15T12:00")) == {}
+
+
+def test_the_oncall_expert_is_on_through_the_night_gap_between_shifts(with_oncall):
+    assert with_oncall.on_shift(utc("2040-03-02T00:00")) == {INGRID: ("HCAL on-call",)}
+
+
+def test_on_shift_and_on_call_at_once_unites_the_roles(tmp_path, people):
+    write(tmp_path / "shifts", "a.yaml", shift(crew=crew((["DQM shifter"], [JANE]))))
+    write(tmp_path / "oncall", "w.yaml", shift("2040-02-27T09:00", "2040-03-05T09:00",
+                                               crew=crew((["DAQ on-call"], [JANE]))))
+    sl = ShiftList.load(people, tmp_path / "shifts", tmp_path / "oncall")
+    assert sl.on_shift(utc("2040-03-01T10:00")) == {JANE: ("DAQ on-call", "DQM shifter")}  # earliest start first
+    assert sl.on_shift_any(utc("2040-03-01T10:00"), utc("2040-03-02T10:00")) == {JANE: ("DAQ on-call", "DQM shifter")}

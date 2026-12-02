@@ -273,3 +273,39 @@ def test_synthetic_records_end_to_end(directory, shifts, tmp_path):
     s = score(tmp_path / "audit")
     assert (s.records, s.marked, s.covered) == (5, 8, 6)                     # Mark in 3, Jane Doe in 5 missed
     assert (s.replacements, s.wrong) == (7, 0)                         # 6 names and 1 e-mail, text only
+
+
+# --- step 13, box 8: on-call experts are matched like people on shift (Q24) ---
+# oncall.example: Ingrid Solberg is HCAL on-call 2040-02-27 09:00 to 2040-03-05 09:00, Pieter
+# from then to 2040-03-12 09:00; nobody is on call in the week of 2040-03-12 (the gap).
+
+ONCALL_GAP = int(datetime(2040, 3, 15, 12, 0, tzinfo=ZURICH).timestamp())   # nobody on shift or call
+
+
+@pytest.mark.parametrize("t_event, t_recorded", [(MORNING, ONCALL_GAP), (ONCALL_GAP, MORNING)],
+                         ids=["at t_event", "at t_recorded"])
+def test_the_oncall_only_person_becomes_their_oncall_role(anon, t_event, t_recorded):
+    a = anon.anonymize(record("Paged Ingrid Solberg (isolberg).", t_event=t_event, t_recorded=t_recorded))
+    assert a.record.text == "Paged [HCAL on-call] ([HCAL on-call])."
+
+
+def test_the_oncall_author_role_uses_t_recorded_only(anon):
+    assert anon.anonymize(record("x", t_event=ONCALL_GAP, t_recorded=MORNING, author="isolberg")).author_role \
+        == "HCAL on-call"
+    assert anon.anonymize(record("x", t_event=MORNING, t_recorded=ONCALL_GAP, author="isolberg")).author_role \
+        is None
+
+
+def test_nobody_on_call_in_the_gap_leaves_the_name(anon):
+    a = anon.anonymize(record("Paged Ingrid Solberg.", t_event=ONCALL_GAP, t_recorded=ONCALL_GAP))
+    assert a.record.text == "Paged Ingrid Solberg."
+
+
+def test_on_shift_and_on_call_at_once_gets_the_union(directory, fixture_path, tmp_path):
+    # Jane on call for the week as well as on the morning shift: one token with both roles.
+    (tmp_path / "w.yaml").write_text("start: 2040-02-27T09:00\nend: 2040-03-05T09:00\ntimezone: Europe/Zurich\n"
+                                     "crew:\n  - roles: [DAQ on-call]\n    people: [123456]\n")
+    anon = Pass1Anonymizer(directory, ShiftList.load(directory, fixture_path("shiftlist.example"), tmp_path))
+    a = anon.anonymize(record("Jane Doe paged.", author="jdoe"))
+    assert a.record.text == "[DAQ on-call/DQM shifter/DCS shifter] paged."
+    assert a.author_role == "DAQ on-call/DQM shifter/DCS shifter"
