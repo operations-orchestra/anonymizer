@@ -2,7 +2,8 @@
 
 For each record: who was on shift (``on_shift_any(t_event, t_recorded)``, Q1), their variants,
 then for the text and every string value in ``fields``: the matcher, Pass 1's replacement, Pass 2
-on Pass 1's rewritten text, and Pass 2's replacement (Q22). The author is removed, and its role
+on Pass 1's rewritten text, and Pass 2's replacement, its spans clipped to the text outside Pass 1's
+tokens (Q22, Q38). The author is removed, and its role
 taken from ``on_shift(t_recorded)`` only (Q1, Q21).
 
 Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[person]``,
@@ -27,7 +28,7 @@ from anonymizer.matcher import match, role_token
 from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.people import PeopleDirectory
 from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern
-from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original
+from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original, token_stretches
 from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
 from anonymizer.variants import Variant, variants
@@ -107,12 +108,12 @@ class Pass1Anonymizer:
             return text, ()
         r1 = pass1(text, match(text, vs, self.words, self.phones), roles)
         found = run_pass2(self.model, r1)
-        final, applied = pass2(r1, found, roles)
+        edits = pass1_edits(text, r1.replaced, roles)
+        final, applied = pass2(r1, found, roles, token_stretches(edits))
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)
                                        for h in r1.hints)
-        edits = pass1_edits(text, r1.replaced, roles)
         spans = [(s.start, s.end) for s in r1.replaced] + [to_original(edits, s.start, s.end) for s in applied]
         return final, _union(spans)
 

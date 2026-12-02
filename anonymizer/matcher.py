@@ -63,7 +63,7 @@ from anonymizer.types import Span
 from anonymizer.variants import Variant
 from anonymizer.wordlists import common_words
 
-__all__ = ["Matches", "match", "possessive", "role_token", "shared_roles"]
+__all__ = ["Matches", "match", "outside", "possessive", "role_token", "shared_roles"]
 
 
 @dataclass(frozen=True)
@@ -184,7 +184,7 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind not in ("email", "phone") else s
                 for s in replaced]
     hints = [h for h in spans if h.reason in _HINTS] + losers
-    hints = [piece for h in hints for piece in _outside(text, h, replaced)]
+    hints = [piece for h in hints for piece in outside(text, h, replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
 
 
@@ -203,8 +203,8 @@ def _merge(text: str, spans: tuple[Span, ...]) -> list[Span]:
     return out
 
 
-def _outside(text: str, hint: Span, replaced: list[Span]) -> list[Span]:
-    """The pieces of ``hint`` outside every replaced span, trimmed to letters and digits at both
+def outside(text: str, hint: Span, replaced: Iterable[Span]) -> list[Span]:
+    """The pieces of ``hint`` outside every replaced span (anything with ``start`` and ``end``), trimmed to letters and digits at both
     ends; pieces with no letter or digit are dropped."""
     pieces = [(hint.start, hint.end)]
     for r in replaced:

@@ -318,3 +318,55 @@ def test_a_common_word_name_at_every_sentence_start_is_left_to_pass_2():
     r = alone(WILL_W, text)
     assert r.text == text and r.replaced == ()
     assert [(h.text, h.reason) for h in r.hints] == [("Will", "common-word"), ("Will", "common-word")]
+
+
+# --- step 16, box 1: model spans are clipped to the text outside Pass 1's tokens (Q38) ---------
+
+def test_token_stretches_index_the_rewritten_text(on_shift):
+    from anonymizer.replace import pass1_edits, token_stretches
+    text = "Jane Doe's run, then Li Hua Yu."
+    r = run(text, on_shift)
+    stretches = token_stretches(pass1_edits(text, r.replaced, ROLES))
+    assert [r.text[a:b] for a, b in stretches] == ["[HCAL DOC]'s", "[DQM shifter]"]
+
+
+def run_with_tokens(text, vs, roles=ROLES):
+    from anonymizer.replace import pass1_edits, token_stretches
+    r = run(text, vs, roles=roles)
+    return r, token_stretches(pass1_edits(text, r.replaced, roles))
+
+
+def test_a_span_over_a_token_is_cut_back_to_the_text_outside_it(directory):
+    # Mark is not on shift; Pieter van der Berg is the shift leader.
+    r, tokens = run_with_tokens("Mark Pieter van der Berg called.", variants([directory.get(PIETER)], NO_WORDS))
+    assert r.text == "Mark [Shift leader] called."
+    text, applied = pass2(r, [model_span(r.text, "Mark [Shift leader]")], ROLES, tokens)
+    assert text == "[person] [Shift leader] called."
+    assert [s.text for s in applied] == ["Mark"]
+
+
+def test_a_span_inside_a_token_is_dropped(on_shift):
+    r, tokens = run_with_tokens("Jane Doe called.", on_shift)
+    text, applied = pass2(r, [model_span(r.text, "HCAL DOC")], ROLES, tokens)
+    assert (text, applied) == ("[HCAL DOC] called.", ())
+
+
+def test_a_span_covering_a_token_keeps_both_sides(on_shift):
+    r, tokens = run_with_tokens("Ola Jane Doe Nordmann called.", on_shift)
+    assert r.text == "Ola [HCAL DOC] Nordmann called."
+    text, applied = pass2(r, [model_span(r.text, "Ola [HCAL DOC] Nordmann")], ROLES, tokens)
+    assert text == "[person] [HCAL DOC] [person] called."
+    assert [s.text for s in applied] == ["Ola", "Nordmann"]
+
+
+def test_a_span_with_only_punctuation_outside_the_token_is_dropped(on_shift):
+    r, tokens = run_with_tokens("(Jane Doe) called.", on_shift)
+    text, applied = pass2(r, [model_span(r.text, "([HCAL DOC])")], ROLES, tokens)
+    assert (text, applied) == ("([HCAL DOC]) called.", ())
+
+
+def test_a_span_clear_of_every_token_is_kept_as_found(on_shift):
+    r, tokens = run_with_tokens("Jane Doe asked Mr. H. about it.", on_shift)
+    text, applied = pass2(r, [model_span(r.text, "Mr. H.")], ROLES, tokens)
+    assert text == "[HCAL DOC] asked [person] about it."
+    assert [s.text for s in applied] == ["Mr. H."]

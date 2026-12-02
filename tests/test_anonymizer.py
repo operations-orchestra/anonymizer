@@ -187,10 +187,11 @@ def test_trace_maps_pass2_spans_back_to_the_raw_text(directory, shifts):
     assert [text[a:b] for a, b in t.replaced] == ["Jane Doe", "Smith"]
 
 
-def test_a_pass2_span_over_a_token_maps_to_the_whole_name(directory, shifts):
+def test_a_pass2_span_over_a_token_is_clipped_before_it_is_mapped_back(directory, shifts):
     text = "Jane Doe and Smith checked HBP02."
-    t = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and")).trace(record(text))
-    assert [text[a:b] for a, b in t.replaced] == ["Jane Doe and"]
+    t = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and Smith")).trace(record(text))
+    assert t.anonymized.record.text == "[DQM shifter/DCS shifter] [person] checked HBP02."
+    assert [text[a:b] for a, b in t.replaced] == ["Jane Doe", "and Smith"]
 
 
 # --- box 6: Anonymizer.audit anonymizes, samples and exports for review ---
