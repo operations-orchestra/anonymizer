@@ -14,14 +14,17 @@ from __future__ import annotations
 import dataclasses
 from collections import OrderedDict
 from dataclasses import dataclass
+import os
+from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
+from anonymizer import audit as _audit
 from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
-from anonymizer.model import SpanModel, StubModel, run_pass2
+from anonymizer.model import Pass2Unavailable, SpanModel, StubModel, run_pass2
 from anonymizer.people import PeopleDirectory
 from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original
 from anonymizer.shiftlist import ShiftList
@@ -121,3 +124,19 @@ class Pass1Anonymizer:
     def anonymize(self, record: RawRecord) -> Anonymized:
         """Both passes on ``record``. Raises ``Pass2Unavailable`` when Pass 2 fails (Q16)."""
         return self.trace(record).anonymized
+
+    def audit(self, records: Iterable[RawRecord], dir: os.PathLike | str, *, n: int = 200, seed: int = 0,
+              hint_cap: int = 50) -> Path:
+        """Anonymize ``records``, draw the audit sample (``audit.sample``, Q17) and write it for
+        review into ``dir`` (``audit.export``, Q18, Q19). Returns the file's path; once reviewed,
+        ``audit.score(dir)`` gives recall and over-redaction.
+
+        Records Pass 2 holds back never reach the Record, so they are left out of the sample.
+        """
+        traced = []
+        for r in records:
+            try:
+                traced.append(self.trace(r))
+            except Pass2Unavailable:
+                continue
+        return _audit.export(_audit.sample(traced, n=n, seed=seed, hint_cap=hint_cap), dir)

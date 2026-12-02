@@ -189,3 +189,35 @@ def test_a_pass2_span_over_a_token_maps_to_the_whole_name(directory, shifts):
     text = "Jane Doe and Smith checked HBP02."
     t = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and")).trace(record(text))
     assert [text[a:b] for a, b in t.replaced] == ["Jane Doe and"]
+
+
+# --- box 6: Anonymizer.audit anonymizes, samples and exports for review ---
+
+def test_audit_writes_the_sample_for_review(anon, tmp_path):
+    import json
+    records = [record("Called Jane Doe.", native_id=str(i)) for i in range(5)]
+    path = anon.audit(records, tmp_path / "audit", n=3, seed=1, hint_cap=0)
+    entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+    assert len(entries) == 3
+    assert {e["anonymized"] for e in entries} == {"Called [DQM shifter/DCS shifter]."}
+    assert all(e["replaced"] == [[7, 15]] and e["marked"] == [] for e in entries)
+
+
+def test_audit_with_the_same_seed_samples_the_same_records(anon, tmp_path):
+    import json
+    records = [record("x", native_id=str(i)) for i in range(20)]
+    a = anon.audit(records, tmp_path / "a" / "audit", n=5, seed=9)
+    b = anon.audit(list(reversed(records)), tmp_path / "b" / "audit", n=5, seed=9)
+    assert a.read_text() == b.read_text()
+
+
+def test_audit_leaves_out_records_held_back(directory, shifts, tmp_path):
+    class FailsOnSmith:
+        def find(self, text, hints):
+            if "Smith" in text:
+                raise TimeoutError
+            return []
+    anon = Pass1Anonymizer(directory, shifts, model=FailsOnSmith())
+    path = anon.audit([record("Smith", native_id="1"), record("ok", native_id="2")], tmp_path / "audit")
+    assert [l for l in path.read_text().splitlines() if '"native_id": "2"' in l]
+    assert len(path.read_text().splitlines()) == 1
