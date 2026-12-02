@@ -1,7 +1,70 @@
 """Step 1 (Types): the shared types of Pass 1 and the Anonymized counters (Q8, Q10)."""
+import dataclasses
+
+import pytest
+
 import anonymizer
+from anonymizer.types import KINDS, REASONS, Span
 
 
 def test_role_directory_is_gone():
     # Q10: the people directory and the shift list (steps 2 and 3) replace it.
     assert not hasattr(anonymizer, "RoleDirectory")
+
+
+# --- Span (Q8) ---------------------------------------------------------------------------
+
+TEXT = "Called Jane D. about HBP02."
+
+
+def _span(**kw):
+    args = dict(start=7, end=14, text="Jane D.", kind="name", reason="exact", person_ids=("p001",))
+    args.update(kw)
+    return Span(**args)
+
+
+def test_span_fields_in_q8_order():
+    assert [f.name for f in dataclasses.fields(Span)] == ["start", "end", "text", "kind", "reason", "person_ids"]
+
+
+def test_span_is_frozen_and_hashable():
+    s = _span()
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        s.start = 0
+    assert {s, _span()} == {s}
+
+
+def test_span_indexes_the_original_text():
+    s = _span()
+    assert TEXT[s.start:s.end] == s.text
+
+
+def test_span_kinds_and_reasons():
+    assert KINDS == frozenset({"name", "initials", "email", "login"})
+    assert {"exact", "fuzzy", "ambiguous-word", "short", "shared-name"} <= REASONS
+
+
+@pytest.mark.parametrize("kind", ["person", "", "NAME"])
+def test_span_rejects_unknown_kind(kind):
+    with pytest.raises(ValueError, match="kind"):
+        _span(kind=kind)
+
+
+def test_span_rejects_unknown_reason():
+    with pytest.raises(ValueError, match="reason"):
+        _span(reason="guess")
+
+
+@pytest.mark.parametrize("start,end", [(-1, 6), (7, 7), (9, 7), (7, 13)])
+def test_span_rejects_bad_offsets(start, end):
+    with pytest.raises(ValueError, match="offsets"):
+        _span(start=start, end=end)
+
+
+def test_span_person_ids_become_a_tuple():
+    assert _span(person_ids=["p001", "p002"]).person_ids == ("p001", "p002")
+
+
+def test_span_without_person_is_allowed():
+    # Pass 2 spans and [email] hits are not linked to anyone.
+    assert _span(kind="email", reason="exact", person_ids=()).person_ids == ()
