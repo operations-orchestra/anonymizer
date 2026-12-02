@@ -217,3 +217,25 @@ def test_strip_author(on_shift):
     assert out.author is None
     assert (out.text, out.fields, out.native_id) == ("HB fine.", {"k": "v"}, "4711")
     assert rec.author == "Jane Doe"
+
+
+# --- box 6: offsets after several replacements, end to end -----------------------------------
+
+def test_offsets_through_both_passes(directory):
+    words = frozenset({"mark"})
+    vs = variants([directory.get(i) for i in ROLES], words)
+    text = ("Mark checked. Jane’s plot (jdoe@example.org) shows Ellis' HV; "
+            "Kari said Mohamed's fix works.\nMark: ok, cc Li Hua Yu.")
+    r = run(text, vs, words)
+    assert r.text == ("Mark checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; "
+                      "Kari said [DQM shifter/DCS shifter]'s fix works.\nMark: ok, cc [DQM shifter].")
+    assert [(h.text, h.reason) for h in r.hints] == [("Mark", "common-word"), ("Mark", "common-word")]
+    for h in r.hints:
+        assert r.text[h.start:h.end] == h.text
+    # Pass 2 decides both Marks are the person, and finds Kari.
+    found = [Span(h.start, h.end, h.text, "name", "model", h.person_ids) for h in r.hints]
+    found.append(model_span(r.text, "Kari"))
+    final, applied = pass2(r, found, ROLES)
+    assert final == ("[Tracker DOC] checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; "
+                     "[person] said [DQM shifter/DCS shifter]'s fix works.\n[Tracker DOC]: ok, cc [DQM shifter].")
+    assert len(applied) == 3
