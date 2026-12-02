@@ -1,6 +1,24 @@
 # anonymizer
 Anonymizer agent for the Operations Orchestra
 
+Shift-log records name real people. The anonymizer replaces each name with the person's role
+before any hosted model sees the record, in two passes:
+
+- **Pass 1 (deterministic).** Everyone on shift or on call at the event or recording time
+  (shift list, on-call list, people directory) is matched by name variants, nicknames,
+  spellings, other scripts, logins and e-mails, with fuzzy matching for typos, and replaced by
+  their role: `Jane Doe` → `[HCAL DOC]`. Any e-mail address becomes `[email]` and any phone
+  number `[phone]`. Uncertain hits, such as a name that is also a word at a sentence start,
+  are left as hints for Pass 2.
+- **Pass 2 (spaCy named-entity recognition).** `anonymizer.model.SpacyModel` runs spaCy's
+  `en_core_web_sm` pipeline in this process on Pass 1's rewritten text only, never the original.
+  It returns PERSON entities as spans; the code writes the tokens. A person nobody declared
+  becomes `[person]`; a span over a Pass 1 hint takes that person's role. A pipeline that does
+  not load stops start-up, and a failure on one record holds that record back.
+
+The author field is removed and its role kept as `author_role`. The slides in
+[`docs/slides.md`](docs/slides.md) walk through examples of both passes and the known failures.
+
 ## Install and run the tests
 
 The anonymizer is one of several sibling repositories. Clone them side by side, because the
@@ -30,7 +48,7 @@ every test.
 
 ```bash
 cd operations-orchestra/example-device
-pixi install                 # Python 3.11, pytest, PyYAML, rapidfuzz, from pixi.lock
+pixi install                 # Python 3.11, pytest, PyYAML, rapidfuzz, spaCy + en_core_web_sm, from pixi.lock
 pixi run test-anon           # = pytest ../anonymizer/tests
 ```
 
@@ -39,7 +57,8 @@ pixi run test-anon           # = pytest ../anonymizer/tests
 ```bash
 cd operations-orchestra/anonymizer
 python3 -m venv ~/.venvs/orchestra
-~/.venvs/orchestra/bin/pip install pytest pyyaml rapidfuzz
+~/.venvs/orchestra/bin/pip install pytest pyyaml rapidfuzz "spacy>=3.7.6,<4"
+~/.venvs/orchestra/bin/python -m spacy download en_core_web_sm
 PYTHONPATH=.:../example-device ~/.venvs/orchestra/bin/python -m pytest -q tests
 ```
 
@@ -51,26 +70,28 @@ docker build -f utils/Dockerfile -t operations-orchestra .
 docker run --rm operations-orchestra pytest -q ../anonymizer/tests
 ```
 
-Expected result: every test passes, and one is skipped (below).
+Expected result: every test passes, and one is skipped (below). On 2 December 2026: 701 passed,
+1 skipped; with `--run-model`, 702 passed.
 
 ### Useful variations
 
 | Command (add to any of the above) | What it does |
 |---|---|
 | `pytest tests/test_replace.py` | one file: Pass 1 and Pass 2 replacement, tokens, author |
+| `pytest tests/test_spacy_model.py` | the spaCy Pass 2: PERSON spans, jargon dropped, load failures, records held back |
 | `pytest tests/test_matcher.py -k mark` | the tests whose names contain `mark` |
 | `pytest tests/test_replace.py -k "word_list or listing or product_name or left_to_pass_2"` | the five known Pass 1 limits left to Pass 2 (Mark, Victor, Will) |
 | `pytest -v` | one line per test, with its name |
-| `pytest --run-model` | also run the tests marked `model`, which need a real Pass 2 model |
+| `pytest --run-model` | also run the tests marked `model`, which run the real spaCy Pass 2 on whole texts |
 
-The `model` tests stay skipped unless you pass `--run-model` and set `ORCHESTRA_MODEL_ENDPOINT`
-to a Pass 2 endpoint **on this machine or a private network**. The anonymizer refuses any other
-endpoint, because raw text must never reach a hosted model (see `../CLAUDE.md`). No Pass 2 client
-exists yet, so those tests still skip.
+The `model` tests stay skipped unless you pass `--run-model`. They need no endpoint and no
+network: spaCy and `en_core_web_sm` run in-process. Raw text must never reach a hosted model
+(see `../CLAUDE.md`), so any Pass 2 model reached over the network must be **on this machine or
+a private network**: `anonymizer.model.check_endpoint` refuses every other host.
 
 ### The toy experiment
 
-To score Pass 1 on a synthetic record set built by the example device:
+To score both passes on a synthetic record set built by the example device:
 
 ```bash
 cd operations-orchestra/example-device
@@ -79,5 +100,12 @@ pixi run orchestra synth --out out --people ../anonymizer/tests/fixtures/people.
 pixi run python -m anonymizer.toy out --people ../anonymizer/tests/fixtures/people.example.yaml \
     --overlay ../anonymizer/tests/fixtures/people.overlay.example.yaml
 ```
+
+It anonymizes every record, scores the audit sample (recall and over-redaction), and reports each
+miss and false positive by name. It also runs Pass 1 alone, so the report shows what Pass 2 adds:
+the names it caught, the false positives only it made and the hints it resolved.
+
+- `--model en_core_web_trf` uses another installed spaCy pipeline (not in the default image)
+- `--model stub` runs Pass 1 alone
 
 Only synthetic `*.example.yaml` people files are accepted.
