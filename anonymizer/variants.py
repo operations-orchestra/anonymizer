@@ -87,6 +87,10 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
     for name in person.spellings + person.aliases:
         for n in variant_forms(name):
             add(n)
+    for login in person.logins:
+        add(normalise(login).text, "login")
+    for email in person.emails:
+        add(normalise(email).text, "email")
     return frozenset(Variant(form, kind, person.id) for form, kind in found)
 
 

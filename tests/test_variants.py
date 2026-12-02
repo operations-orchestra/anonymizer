@@ -112,3 +112,16 @@ def test_spellings(directory):
 def test_overlay_entries_are_folded():
     p = Person(id=7, familyname="Novak", givenname="Zoe", nicknames=("Zoë",), spellings=("NOWAK",))
     assert {"zoe novak", "nowak"} <= forms(p)
+
+
+# --- box 1e: logins and emails -------------------------------------------------------------
+
+def test_logins_and_emails_with_their_kind(directory):
+    v = by_form(directory.get(123456))
+    assert [x.kind for x in v["jdoe"]] == ["login"]
+    assert [x.kind for x in v["jdoe@example.org"]] == ["email"]
+
+
+def test_emails_are_folded():
+    p = Person(id=8, familyname="Kim", givenname="Sora", emails=("Sora.Kim@Example.org",))
+    assert "sora.kim@example.org" in forms(p, kind="email")
