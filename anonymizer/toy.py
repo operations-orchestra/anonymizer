@@ -4,8 +4,13 @@ A toy set is what ``orchestra synth --people people.example.yaml`` writes into i
 
   source/raw_text/records.jsonl   raw records with invented names, one per line
   source/shiftlist.example/       the synthetic shift list for them
-  source/oncall.example/          the synthetic on-call list (dev-plan Q31)
+  source/oncall.example/          the synthetic on-call list, copied in by this module
   marks.jsonl                     the names the generator inserted, in the audit's format (Q20)
+
+The generator writes no on-call list, so the first ``run`` or ``report`` copies the tracked
+``tests/fixtures/oncall.example/`` into ``source/oncall.example/`` (dev-plan Q31); a list
+already there is kept. The on-call ids must be in the people file: use the anonymizer's
+``tests/fixtures/people.example.yaml``.
 
 ``run`` anonymizes every record, draws and exports the audit sample into ``<toy set>/audit/``
 (``Anonymizer.audit``), fills it from the marks as a reviewer would, and scores it with
@@ -25,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +50,7 @@ __all__ = ["MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "Pass1Re
 RECORDS_FILE = "source/raw_text/records.jsonl"
 SHIFTLIST_DIR = "source/shiftlist.example"
 ONCALL_DIR = "source/oncall.example"
+EXAMPLE_ONCALL = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "oncall.example"
 MARKS_FILE = "marks.jsonl"
 
 
@@ -97,6 +104,11 @@ def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathL
     if overlay is not None:
         _check_example(overlay)
     directory = YamlPeopleDirectory(people, overlay)
+    if not (out / ONCALL_DIR).exists():
+        if not EXAMPLE_ONCALL.is_dir():
+            raise FileNotFoundError(f"{EXAMPLE_ONCALL}: the tracked on-call example is missing; "
+                                    f"put an on-call list in {out / ONCALL_DIR}")
+        shutil.copytree(EXAMPLE_ONCALL, out / ONCALL_DIR)
     return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR))
 
 
@@ -146,7 +158,7 @@ def _marks(path: Path) -> dict[tuple[str, str], list[str]]:
 
 def report(toy_set: os.PathLike | str, people: os.PathLike | str,
            overlay: Optional[os.PathLike | str] = None) -> Pass1Report:
-    """Pass 1 on every record of the toy set; nothing is written."""
+    """Pass 1 on every record of the toy set; nothing is written but the on-call copy."""
     out = Path(toy_set)
     anon = _anonymizer(out, people, overlay)
     marks = _marks(out / MARKS_FILE)

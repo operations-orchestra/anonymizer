@@ -1,7 +1,8 @@
 """Step 11 (Toy experiment): ``anonymizer.toy`` runs the audit on a synthetic toy set.
 
 A toy set is what ``orchestra synth --people`` writes: ``source/raw_text/records.jsonl``,
-``source/shiftlist.example/`` and ``marks.jsonl`` (Q20). Here it is built by hand from the
+``source/shiftlist.example/`` and ``marks.jsonl`` (Q20). It has no on-call list: ``toy`` copies
+the tracked ``oncall.example/`` into ``source/oncall.example/`` (step 13, Q31). Here it is built by hand from the
 synthetic fixtures, so the expected numbers are known. Times are local Europe/Zurich.
 """
 import json
@@ -37,7 +38,6 @@ def toy_set(tmp_path, fixture_path):
     (raw / "records.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
     (tmp_path / "marks.jsonl").write_text("".join(json.dumps(m) + "\n" for m in marks))
     shutil.copytree(fixture_path("shiftlist.example"), tmp_path / "source" / "shiftlist.example")
-    shutil.copytree(fixture_path("oncall.example"), tmp_path / "source" / "oncall.example")
     return tmp_path
 
 
@@ -115,3 +115,36 @@ def test_main_prints_the_report(toy_set, people, capsys):
     assert "Pass 1 on 4 records: 3 replaced, 1 unresolved hints, 2 of 4 marked occurrences missed, 1 false positives" in out
     assert "miss: elog 3: 'Pieter van der Berg'" in out
     assert "false positive: elog 4: 'Li Hua Yu'" in out
+
+
+# --- step 13, box 7: the toy copies oncall.example/ next to shiftlist.example/ (Q31) ---
+
+def _files(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*.yaml")}
+
+
+@pytest.mark.parametrize("entry", ["run", "report"])
+def test_the_toy_copies_the_oncall_example_into_the_set(toy_set, people, fixture_path, entry):
+    assert not (toy_set / toy.ONCALL_DIR).exists()
+    getattr(toy, entry)(toy_set, *people)
+    assert _files(toy_set / toy.ONCALL_DIR) == _files(fixture_path("oncall.example"))
+
+
+def test_an_oncall_list_already_in_the_set_is_kept(toy_set, people, fixture_path):
+    own = toy_set / toy.ONCALL_DIR
+    own.mkdir(parents=True)
+    (own / "w.yaml").write_text((fixture_path("oncall.example") / "2040-w10_hcal.yaml").read_text())
+    toy.report(toy_set, *people)
+    assert [p.name for p in own.iterdir()] == ["w.yaml"]
+
+
+def test_the_oncall_person_is_replaced_in_the_toy_set(toy_set, people):
+    # Ingrid Solberg is HCAL on-call for the week of the toy records.
+    rec = toy_set / toy.RECORDS_FILE
+    line = {"source": "elog", "native_id": "5", "t_event": MORNING, "t_recorded": MORNING, "fields": {},
+            "text": "Paged Ingrid Solberg.", "author": "jdoe", "parts": [], "attachments": []}
+    rec.write_text(rec.read_text() + json.dumps(line) + "\n")
+    mark = {"native_id": "5", "source": "elog", "marked": ["Ingrid Solberg"], "wrongly_replaced": []}
+    (toy_set / "marks.jsonl").write_text((toy_set / "marks.jsonl").read_text() + json.dumps(mark) + "\n")
+    r = toy.report(toy_set, *people)
+    assert ("elog", "5", "Ingrid Solberg") not in r.misses and r.marked == 5
