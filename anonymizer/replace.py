@@ -12,16 +12,19 @@ becomes ``[person]`` unless it carries the ids of someone on shift (design, "Pas
 Tokens (design table): a person on shift becomes ``[<role>]``, several roles ``[r1/r2]``, anyone
 else ``[person]``, any e-mail address ``[email]``. A possessive after a span ('s, ’s, or a bare '
 after a final s) becomes ``'s`` after the token, keeping its apostrophe: Ellis' → [role]'s.
+
+``rewrite_fields`` passes every string value in a record's ``fields`` through the same rewriting,
+in nested dicts, lists and tuples too (Q12). Keys are never scanned; other values are kept.
 """
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from anonymizer.matcher import Matches, possessive, role_token
 from anonymizer.types import Pass1Result, Span
 
-__all__ = ["pass1", "pass2"]
+__all__ = ["pass1", "pass2", "rewrite_fields"]
 
 Roles = Mapping[int, tuple[str, ...]]
 
@@ -79,3 +82,15 @@ def pass2(result: Pass1Result, spans: Iterable[Span], roles: Roles) -> tuple[str
     applied, overlapping ones merged."""
     applied = _merged(spans, result.text)
     return _rewrite(result.text, [_edit(result.text, s, roles) for s in applied]), applied
+
+
+def rewrite_fields(value: Any, rewrite: Callable[[str], str]) -> Any:
+    """A copy of ``value`` with ``rewrite`` applied to every string in it, at any depth of dicts
+    (values only), lists and tuples. ``value`` itself is left unchanged."""
+    if isinstance(value, str):
+        return rewrite(value)
+    if isinstance(value, dict):
+        return {k: rewrite_fields(v, rewrite) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(rewrite_fields(v, rewrite) for v in value)
+    return value

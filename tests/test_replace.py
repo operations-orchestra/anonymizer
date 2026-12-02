@@ -7,7 +7,7 @@ import pytest
 
 from anonymizer.matcher import Matches, match
 from anonymizer.people import Person, YamlPeopleDirectory
-from anonymizer.replace import pass1, pass2
+from anonymizer.replace import pass1, pass2, rewrite_fields
 from anonymizer.types import Span
 from anonymizer.variants import variants
 
@@ -144,3 +144,27 @@ def test_pass2_writes_the_same_tokens(on_shift):
     spans = [model_span(r.text, "Ola"), model_span(r.text, "ola at example dot org", kind="email")]
     text, _ = pass2(r, spans, ROLES)
     assert text == "[person]'s plot, sent by [email]."
+
+
+# --- box 4: every string value in fields, recursively; keys are not scanned -----------------
+
+def test_nested_string_values_are_rewritten(on_shift):
+    fields = {
+        "Jane Doe": "signed by Jane Doe",                       # the key stays as it is
+        "crew": ["Li Hua Yu", {"oncall": "Mo", "pager": 4711}],
+        "pair": ("Pieter van der Berg", None, 3.5, True),
+        "empty": {},
+    }
+    out = rewrite_fields(fields, lambda t: run(t, on_shift).text)
+    assert out == {
+        "Jane Doe": "signed by [HCAL DOC]",
+        "crew": ["[DQM shifter]", {"oncall": "[DQM shifter/DCS shifter]", "pager": 4711}],
+        "pair": ("[Shift leader]", None, 3.5, True),
+        "empty": {},
+    }
+
+
+def test_the_fields_are_not_changed_in_place(on_shift):
+    fields = {"crew": ["Jane Doe"]}
+    rewrite_fields(fields, lambda t: run(t, on_shift).text)
+    assert fields == {"crew": ["Jane Doe"]}
