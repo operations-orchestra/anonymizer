@@ -258,3 +258,63 @@ def test_to_original_maps_around_and_over_tokens(on_shift):
     assert back("then [DQM") == "then Li Hua Yu"
     assert back("DOC]'s run") == "Jane Doe's run"
     assert back("[HCAL DOC]'s") == "Jane Doe's"
+
+
+# --- known Pass 1 limits: given names that are also English words (to address in Pass 2) ----
+# These pin today's Pass 1 behaviour, wrong parts included, so a change to it is seen. The word
+# list is passed in, as elsewhere here: "mark"/"marked" and "will"/"willed" are in it, "victor"
+# is not (as in the tracked common_en.txt today).
+
+MARK_I = Person(id=61, familyname="Illaria", givenname="Mark")
+VICTOR = Person(id=62, familyname="Knuteson", givenname="Victor")
+WILL_W = Person(id=63, familyname="Williamson", givenname="Will")
+WORDS = frozenset({"mark", "marked", "will", "willed"})
+
+
+def alone(person, text, words=WORDS):
+    """Pass 1 with ``person`` alone on shift as Shift leader."""
+    return run(text, variants([person], words), words, roles={person.id: ("Shift leader",)})
+
+
+def test_a_capitalised_common_word_used_as_a_product_name_is_replaced():
+    # Over-redaction and a miss: "Mark 1" (a product, mid-sentence, capitalised) is replaced,
+    # while the person at the sentence start is only a hint. Pass 2 must resolve both.
+    r = alone(MARK_I, "Mark marked the Mark 1 prototype as failed.")
+    assert r.text == "Mark marked the [Shift leader] 1 prototype as failed."
+    assert [s.text for s in r.replaced] == ["Mark"] and r.replaced[0].start == 16
+    assert [(h.text, h.reason, h.start) for h in r.hints] == [("Mark", "common-word", 0)]
+
+
+def test_a_given_name_missing_from_the_word_list_is_replaced_in_lower_case():
+    # Over-redaction: "victor" is not a listed common word, so the noun is matched as the name.
+    r = alone(VICTOR, "Victor tested two cases, the victor was Case A")
+    assert r.text == "[Shift leader] tested two cases, the [Shift leader] was Case A"
+    assert [(s.text, s.reason) for s in r.replaced] == [("Victor", "exact"), ("victor", "exact")]
+    assert r.hints == ()
+
+
+def test_a_given_name_missing_from_the_word_list_is_replaced_at_a_sentence_start():
+    # The second "Victor" likely means the winner; with no word-list entry it is replaced, no hint.
+    r = alone(VICTOR, "Victor tested two cases. Victor was Case A")
+    assert r.text == "[Shift leader] tested two cases. [Shift leader] was Case A"
+    assert r.hints == ()
+
+
+def test_listing_the_word_turns_the_sentence_start_into_hints_and_spares_the_noun():
+    words = WORDS | {"victor"}
+    a = alone(VICTOR, "Victor tested two cases, the victor was Case A", words)
+    assert a.text == "Victor tested two cases, the victor was Case A"
+    assert [(h.text, h.reason) for h in a.hints] == [("Victor", "common-word")]
+    b = alone(VICTOR, "Victor tested two cases. Victor was Case A", words)
+    assert b.text == "Victor tested two cases. Victor was Case A"
+    assert [h.text for h in b.hints] == ["Victor", "Victor"]
+    assert alone(VICTOR, "Asked Victor about it.", words).text == "Asked [Shift leader] about it."
+
+
+def test_a_common_word_name_at_every_sentence_start_is_left_to_pass_2():
+    # Correct for Pass 1, but with no Pass 2 decision both Wills reach the record as written.
+    text = ("Will willed the rack to win and somehow it worked on the second pass. "
+            "Will will record the result.")
+    r = alone(WILL_W, text)
+    assert r.text == text and r.replaced == ()
+    assert [(h.text, h.reason) for h in r.hints] == [("Will", "common-word"), ("Will", "common-word")]
