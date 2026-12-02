@@ -43,7 +43,7 @@ def test_span_indexes_the_original_text():
 
 
 def test_span_kinds_and_reasons():
-    assert KINDS == frozenset({"name", "initials", "email", "login"})
+    assert KINDS == frozenset({"name", "initials", "email", "login", "phone"})
     assert {"exact", "fuzzy", "ambiguous-word", "short", "shared-name"} <= REASONS
 
 

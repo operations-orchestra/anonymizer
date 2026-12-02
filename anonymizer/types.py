@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-Kind = Literal["name", "initials", "email", "login"]
-KINDS: frozenset[str] = frozenset({"name", "initials", "email", "login"})
+Kind = Literal["name", "initials", "email", "login", "phone"]
+KINDS: frozenset[str] = frozenset({"name", "initials", "email", "login", "phone"})
 
 REASONS: frozenset[str] = frozenset({
     "exact",           # an exact variant of someone on shift
@@ -22,19 +22,19 @@ REASONS: frozenset[str] = frozenset({
     "short",           # a name of 3 characters or fewer, whole word, case-sensitive
     "shared-name",     # one form, several people on shift
     "overlap",         # lost to a longer or more leftward match (Q7): a hint
-    "pattern",         # an e-mail address that belongs to no one on shift
+    "pattern",         # an e-mail address that belongs to no one on shift, or a phone number (Q46)
     "model",           # found by Pass 2
 })
 
 
 @dataclass(frozen=True)
 class Span:
-    """A substring of the original text that names a person, or might."""
+    """A substring of the original text that names a person, or might, or a phone number."""
 
     start: int                         # offset in the text it was found in, inclusive
     end: int                           # offset in that text, exclusive
     text: str                          # that text[start:end]
-    kind: Kind                         # name, initials, email or login
+    kind: Kind                         # name, initials, email, login or phone
     reason: str                        # why it matched; one of REASONS
     person_ids: tuple[int, ...] = ()   # directory ids it may belong to; empty when unknown
 

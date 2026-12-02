@@ -5,8 +5,8 @@ then for the text and every string value in ``fields``: the matcher, Pass 1's re
 on Pass 1's rewritten text, and Pass 2's replacement (Q22). The author is removed, and its role
 taken from ``on_shift(t_recorded)`` only (Q1, Q21).
 
-Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[person]`` and
-``[email]`` tokens, and ``found_by_model`` the tokens Pass 2 wrote. A Pass 2 failure raises
+Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[person]``,
+``[email]`` and ``[phone]`` tokens (Q46), and ``found_by_model`` the tokens Pass 2 wrote. A Pass 2 failure raises
 ``Pass2Unavailable`` and nothing is returned: the record is held back (Q16).
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ class _Counts:
 
     def add(self, spans: Iterable[Span], roles: Roles, by_model: bool = False) -> None:
         for s in spans:
-            if s.kind != "email" and role_token(s.person_ids, roles) != "[person]":
+            if s.kind not in ("email", "phone") and role_token(s.person_ids, roles) != "[person]":
                 self.replaced += 1
             else:
                 self.removed += 1
