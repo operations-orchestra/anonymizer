@@ -13,7 +13,10 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass
 
-__all__ = ["Normalised", "normalise"]
+__all__ = ["Normalised", "normalise", "variant_forms"]
+
+# German transliterations, written as the extra variant forms of a name (Müller → Mueller).
+_TRANSLITERATIONS = {"ü": "ue", "ö": "oe", "ä": "ae", "ß": "ss"}
 
 # Letters with no Unicode decomposition that a reader treats as accented Latin letters.
 _EXTRA_FOLDS = {"ø": "o", "ł": "l", "đ": "d", "ħ": "h", "ı": "i", "æ": "ae", "œ": "oe"}
@@ -67,3 +70,14 @@ def normalise(text: str) -> Normalised:
         starts.extend([i] * len(folded))
         ends.extend([i + 1] * len(folded))
     return Normalised("".join(out), tuple(starts), tuple(ends), len(text))
+
+
+def variant_forms(name: str) -> frozenset[str]:
+    """The folded forms of a directory name: as written, and with ü→ue, ö→oe, ä→ae, ß→ss.
+
+    Folding alone turns Müller into muller; text that writes Mueller folds to mueller, so that
+    form is generated too. Every form is folded, ready to compare with ``normalise(text).text``.
+    """
+    lowered = unicodedata.normalize("NFC", name).casefold()
+    transliterated = "".join(_TRANSLITERATIONS.get(c, c) for c in lowered)
+    return frozenset({normalise(name).text, normalise(transliterated).text})

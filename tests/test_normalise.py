@@ -4,7 +4,7 @@ Synthetic strings only.
 """
 import pytest
 
-from anonymizer.normalise import normalise
+from anonymizer.normalise import normalise, variant_forms
 
 
 @pytest.mark.parametrize("raw, folded", [
@@ -59,3 +59,22 @@ def test_offsets_cover_every_char_and_reject_bad_spans():
         with pytest.raises(ValueError):
             n.to_original(*bad)
     assert n.to_original(3, 3) == (3, 3)               # an empty span stays empty
+
+
+# --- extra variant forms: ü→ue, ö→oe, ä→ae, ß→ss --------------------------------------------
+
+@pytest.mark.parametrize("name, forms", [
+    ("Müller", {"muller", "mueller"}),
+    ("MÜLLER", {"muller", "mueller"}),
+    ("Jörg Ähnlich", {"jorg ahnlich", "joerg aehnlich"}),
+    ("Strauß", {"strauss"}),                           # ß folds to ss anyway: one form
+    ("Jose", {"jose"}),                                # nothing to transliterate
+    ("Mu\u0308ller", {"muller", "mueller"}),          # u + combining diaeresis
+])
+def test_variant_forms(name, forms):
+    assert variant_forms(name) == frozenset(forms)
+
+
+def test_text_written_with_ue_matches_a_variant_of_the_directory_name():
+    assert normalise("Mueller").text in variant_forms("Müller")
+    assert normalise("Muller").text in variant_forms("Müller")
