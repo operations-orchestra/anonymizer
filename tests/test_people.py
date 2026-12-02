@@ -3,10 +3,11 @@
 Synthetic data only: the example files in ``tests/fixtures/`` and files written to ``tmp_path``.
 """
 import dataclasses
+import textwrap
 
 import pytest
 
-from anonymizer.people import PeopleDirectory, Person
+from anonymizer.people import PeopleDirectory, PeopleFileError, Person, YamlPeopleDirectory
 
 
 # --- Person ------------------------------------------------------------------------------
@@ -69,3 +70,79 @@ def test_any_class_with_get_ids_refresh_is_a_directory():
 def test_a_class_missing_a_method_is_not_a_directory(missing):
     cls = type("Partial", (), {m: (lambda self, *a: None) for m in {"get", "ids", "refresh"} - {missing}})
     assert not isinstance(cls(), PeopleDirectory)
+
+
+# --- YamlPeopleDirectory -----------------------------------------------------------------
+
+def _write(tmp_path, name, body):
+    path = tmp_path / name
+    path.write_text(textwrap.dedent(body))
+    return path
+
+
+@pytest.fixture
+def example(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"))
+
+
+def test_yaml_directory_is_a_people_directory(example):
+    assert isinstance(example, PeopleDirectory)
+
+
+def test_loads_the_example_directory(example):
+    assert example.ids() == frozenset({123456, 234567, 345678, 456789, 567890})
+    assert example.get(123456) == Person(
+        id=123456, familyname="Doe", givenname="Jane", emails=("jdoe@example.org",), logins=("jdoe",))
+    assert example.get(234567).givenname == "Li Hua"
+    assert example.get(456789).familyname == "van der Berg"
+
+
+def test_without_overlay_the_overlay_fields_are_empty(example):
+    p = example.get(345678)
+    assert (p.nicknames, p.spellings, p.aliases) == ((), (), ())
+
+
+def test_unknown_id_raises_key_error(example):
+    with pytest.raises(KeyError):
+        example.get(999999)
+
+
+def test_emails_and_logins_are_optional(tmp_path):
+    d = YamlPeopleDirectory(_write(tmp_path, "people.example.yaml", """\
+        1: {familyname: Doe, givenname: Jane}
+        """))
+    assert d.get(1).emails == () and d.get(1).logins == ()
+
+
+def test_refresh_rereads_the_file(tmp_path):
+    path = _write(tmp_path, "people.example.yaml", "1: {familyname: Doe, givenname: Jane}\n")
+    d = YamlPeopleDirectory(path)
+    path.write_text("1: {familyname: Roe, givenname: Jane}\n2: {familyname: Poe, givenname: Ed}\n")
+    assert d.get(1).familyname == "Doe"
+    d.refresh()
+    assert d.get(1).familyname == "Roe" and d.ids() == frozenset({1, 2})
+
+
+def test_failed_refresh_keeps_the_old_snapshot(tmp_path):
+    path = _write(tmp_path, "people.example.yaml", "1: {familyname: Doe, givenname: Jane}\n")
+    d = YamlPeopleDirectory(path)
+    path.write_text("1: {givenname: Jane}\n")
+    with pytest.raises(PeopleFileError):
+        d.refresh()
+    assert d.get(1).familyname == "Doe"
+
+
+@pytest.mark.parametrize("body, line, words", [
+    ("1: {familyname: Doe, givenname: Jane}\njdoe: {familyname: Doe, givenname: Jane}\n", 2, "id"),
+    ("1: {familyname: Doe, givenname: Jane}\n1: {familyname: Roe, givenname: Jane}\n", 2, "duplicate"),
+    ("1: {familyname: Doe, givenname: Jane}\n2: Roe\n", 2, "mapping"),
+    ("1: {familyname: Doe, givenname: Jane, nicknames: [JD]}\n", 1, "nicknames"),
+    ("- {familyname: Doe, givenname: Jane}\n", 1, "mapping"),
+    ("1: {familyname: Doe, givenname: Jane, logins: jdoe}\n", 1, "logins"),
+])
+def test_bad_directory_names_file_and_line(tmp_path, body, line, words):
+    path = _write(tmp_path, "people.example.yaml", body)
+    with pytest.raises(PeopleFileError) as err:
+        YamlPeopleDirectory(path)
+    assert err.value.path == path and err.value.line == line
+    assert str(err.value).startswith(f"{path}:{line}: ") and words in str(err.value)

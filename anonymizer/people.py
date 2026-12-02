@@ -7,10 +7,14 @@ memory only (Q13).
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from pathlib import Path
+from typing import Iterator, Protocol, runtime_checkable
 
-__all__ = ["PeopleDirectory", "Person"]
+import yaml
+
+__all__ = ["PeopleDirectory", "PeopleFileError", "Person", "YamlPeopleDirectory"]
 
 
 def _names(field: str, values) -> tuple[str, ...]:
@@ -66,3 +70,100 @@ class PeopleDirectory(Protocol):
         """Replace the snapshot with a fresh read of the source. Interface only for now (Q13):
         nothing calls it on a schedule yet."""
         ...
+
+
+# --- YAML files --------------------------------------------------------------------------
+
+DIRECTORY_FIELDS = ("familyname", "givenname", "emails", "logins")
+REQUIRED_FIELDS = ("familyname", "givenname")
+
+
+class PeopleFileError(ValueError):
+    """A people or overlay file is invalid. Start-up stops: a silently skipped entry would leak
+    names (design, "Validation"). The message starts with ``<path>:<line>:``."""
+
+    def __init__(self, path: os.PathLike | str, line: int, message: str):
+        self.path, self.line, self.message = Path(path), line, message
+        super().__init__(f"{self.path}:{line}: {message}")
+
+
+class _File:
+    """One YAML file, read as a node tree so that every error can name its line."""
+
+    def __init__(self, path: os.PathLike | str):
+        self.path = Path(path)
+        self._loader = yaml.SafeLoader(self.path.read_text(encoding="utf-8"))
+        try:
+            self.root = self._loader.get_single_node()
+        except yaml.YAMLError as e:
+            mark = getattr(e, "problem_mark", None) or getattr(e, "context_mark", None)
+            raise PeopleFileError(self.path, mark.line + 1 if mark else 1, f"invalid YAML: {e}") from None
+
+    def error(self, node, message: str) -> PeopleFileError:
+        return PeopleFileError(self.path, node.start_mark.line + 1 if node is not None else 1, message)
+
+    def value(self, node):
+        return self._loader.construct_object(node, deep=True)
+
+    def entries(self) -> Iterator[tuple[int, yaml.Node, yaml.Node]]:
+        """(id, key node, value node) for every top-level entry, each value a mapping."""
+        if not isinstance(self.root, yaml.MappingNode):
+            raise self.error(self.root, "the file must be a mapping from directory id to entry")
+        seen: set[int] = set()
+        for key, value in self.root.value:
+            pid = self.value(key)
+            if not isinstance(pid, int) or isinstance(pid, bool):
+                raise self.error(key, f"directory id must be an integer, not {pid!r}")
+            if pid in seen:
+                raise self.error(key, f"duplicate directory id {pid}")
+            seen.add(pid)
+            if not isinstance(value, yaml.MappingNode):
+                raise self.error(value, f"the entry for id {pid} must be a mapping")
+            yield pid, key, value
+
+    def fields(self, pid: int, entry: yaml.MappingNode, allowed: tuple[str, ...]) -> dict:
+        out: dict = {}
+        for key, value in entry.value:
+            name = self.value(key)
+            if name not in allowed:
+                raise self.error(key, f"unknown field {name!r} for id {pid}; allowed: {', '.join(allowed)}")
+            if name in out:
+                raise self.error(key, f"duplicate field {name!r} for id {pid}")
+            out[name] = (self.value(value), value)
+        return out
+
+
+def _person(file: _File, pid: int, key, values: dict) -> Person:
+    for name in REQUIRED_FIELDS:
+        if name not in values:
+            raise file.error(key, f"missing field {name!r} for id {pid}")
+    try:
+        return Person(id=pid, **{name: v for name, (v, _) in values.items()})
+    except (TypeError, ValueError) as e:
+        node = next((n for name, (_, n) in values.items() if name in str(e).split()), key)
+        raise file.error(node, f"id {pid}: {e}") from None
+
+
+def _read_directory(path: os.PathLike | str) -> dict[int, Person]:
+    file = _File(path)
+    return {pid: _person(file, pid, key, file.fields(pid, entry, DIRECTORY_FIELDS))
+            for pid, key, entry in file.entries()}
+
+
+class YamlPeopleDirectory:
+    """A ``PeopleDirectory`` read from one YAML file, for tests and toy experiments (Q13)."""
+
+    def __init__(self, path: os.PathLike | str):
+        self.path = Path(path)
+        self._people: dict[int, Person] = {}
+        self.refresh()
+
+    def get(self, id: int) -> Person:
+        return self._people[id]
+
+    def ids(self) -> frozenset[int]:
+        return frozenset(self._people)
+
+    def refresh(self) -> None:
+        """Read the file again. On any error the old snapshot stays and the error is raised."""
+        self._people = _read_directory(self.path)
