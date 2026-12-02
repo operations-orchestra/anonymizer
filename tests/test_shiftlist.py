@@ -457,3 +457,55 @@ def test_an_invalid_oncall_file_stops_start_up_and_names_file_and_line(folders, 
         ShiftList.load(people, *folders)
     assert (err.value.path, err.value.line) == (bad, line), str(err.value)
     assert words in err.value.message
+
+
+# --- Box 4: one merged ShiftList; same or nested folders warn; each file read once (Q29) ----
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The paths ``_read_shift`` is called with, resolved."""
+    from anonymizer import shiftlist
+    calls, real = [], shiftlist._read_shift
+
+    def counting(path, people):
+        calls.append(Path(path).resolve())
+        return real(path, people)
+
+    monkeypatch.setattr(shiftlist, "_read_shift", counting)
+    return calls
+
+
+def test_separate_folders_do_not_warn(folders, people, reads, recwarn):
+    ShiftList.load(people, *folders)
+    assert not recwarn.list and len(reads) == len(set(reads)) == 2
+
+
+def test_the_same_folder_warns_and_reads_each_file_once(folders, people, reads):
+    shifts = folders[0]
+    with pytest.warns(UserWarning) as warned:
+        loaded = ShiftList.load(people, shifts, shifts)
+    (w,) = warned
+    assert str(w.message).count(str(shifts)) == 2 and "on-call" in str(w.message)
+    assert len(reads) == len(set(reads)) == len(loaded.shifts) == 1
+
+
+@pytest.mark.parametrize("inner", ["oncall", "shifts"])
+def test_nested_folders_warn_and_read_each_file_once(tmp_path, people, reads, inner):
+    outer = tmp_path / "outer"
+    write(outer, "2040-03-01_morning.yaml", shift())
+    write(outer / "sub", "2040-w09.yaml", shift("2040-02-27T09:00", "2040-03-05T09:00",
+                                                crew=crew((["HCAL on-call"], [INGRID]))))
+    pair = (outer, outer / "sub") if inner == "oncall" else (outer / "sub", outer)
+    with pytest.warns(UserWarning) as warned:
+        loaded = ShiftList.load(people, *pair)
+    (w,) = warned
+    assert str(outer) in str(w.message) and str(outer / "sub") in str(w.message)
+    assert len(reads) == len(set(reads)) == len(loaded.shifts) == 2
+
+
+def test_the_same_folder_through_a_symlink_is_read_once(folders, people, reads, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(folders[0], target_is_directory=True)
+    with pytest.warns(UserWarning):
+        loaded = ShiftList.load(people, folders[0], link)
+    assert len(reads) == len(loaded.shifts) == 1

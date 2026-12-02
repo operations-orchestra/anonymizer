@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 import os
+import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -167,8 +168,9 @@ def _read_shift(path: Path, people: PeopleDirectory) -> Shift:
     return Shift(path, start, end, zone, crew, t_start, t_end)
 
 
-def _yaml_files(path: os.PathLike | str | None, env: str, folder_name: str, kind: str) -> list[Path]:
-    """The ``*.yaml`` files under ``path`` (default ``$env``), sorted. A missing folder, a
+def _yaml_files(path: os.PathLike | str | None, env: str, folder_name: str,
+                kind: str) -> tuple[Path, list[Path]]:
+    """The folder ``path`` (default ``$env``) and its ``*.yaml`` files, sorted. A missing folder, a
     ``*.yml`` file, or no ``*.yaml`` file stops start-up: a list that is silently empty would let
     every name through Pass 1."""
     if path is None:
@@ -183,7 +185,7 @@ def _yaml_files(path: os.PathLike | str | None, env: str, folder_name: str, kind
     files = sorted(p for p in folder.rglob("*.yaml") if p.is_file())
     if not files:
         raise ShiftFileError(folder, 0, f"no *.yaml {kind} files in this folder")
-    return files
+    return folder, files
 
 
 class ShiftList:
@@ -200,10 +202,22 @@ class ShiftList:
         ``$ORCHESTRA_SHIFTLIST``) and the on-call folder ``oncall`` (default
         ``$ORCHESTRA_ONCALL``), in subfolders too, into one shift list (Q28). Both folders are
         required (Q27). Any invalid file, or any ``*.yml`` file, stops start-up; other files are
-        ignored."""
-        shift_files = _yaml_files(path, ENV, "shift-list", "shift")
-        oncall_files = _yaml_files(oncall, ONCALL_ENV, "on-call", "on-call")
-        return cls(_read_shift(p, people) for p in shift_files + oncall_files)
+        ignored.
+
+        If the two folders are the same, or one is inside the other, a warning names both and
+        loading goes on: some collaborations keep on-call people in the shift files. Each file
+        is read once, by resolved path (Q29)."""
+        shift_folder, shift_files = _yaml_files(path, ENV, "shift-list", "shift")
+        oncall_folder, oncall_files = _yaml_files(oncall, ONCALL_ENV, "on-call", "on-call")
+        a, b = shift_folder.resolve(), oncall_folder.resolve()
+        if a == b or a.is_relative_to(b) or b.is_relative_to(a):
+            how = "is" if a == b else "overlaps"
+            warnings.warn(f"the shift-list folder {shift_folder} {how} the on-call folder {oncall_folder}; "
+                          "each file is read once", stacklevel=2)
+        files: dict[Path, Path] = {}
+        for p in shift_files + oncall_files:
+            files.setdefault(p.resolve(), p)
+        return cls(_read_shift(p, people) for p in files.values())
 
     def on_shift(self, t: int) -> dict[int, tuple[str, ...]]:
         """Everyone on shift at epoch second ``t``, each with their roles: the union over every
