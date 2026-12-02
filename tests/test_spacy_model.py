@@ -127,3 +127,42 @@ def test_the_anonymizer_uses_the_model_it_is_given(directory, shifts, sm):
 def test_the_stub_still_finds_nothing(directory, shifts):
     text = "The shifter called Bartholomew Quince about the trip."
     assert Pass1Anonymizer(directory, shifts, model=StubModel()).anonymize(record(text)).record.text == text
+
+
+# --- box 6: names mid-sentence and at a sentence start; a failure on one record is held back (Q41) ---
+# (a jargon term tagged as a person: box 3; a pipeline that does not load: box 2)
+
+from anonymizer.model import Pass2Unavailable                     # noqa: E402
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Bartholomew Quince restarted the run.", "Bartholomew Quince"),          # sentence start
+    ("Run 412 ended. Sienna Varga restarted it.", "Sienna Varga"),           # second sentence start
+    ("The shifter called Bartholomew Quince about the trip.", "Bartholomew Quince"),   # mid-sentence
+])
+def test_names_mid_sentence_and_at_a_sentence_start(sm, text, name):
+    assert [s.text for s in sm.find(text, ())] == [name]
+    assert [(s.start, s.end) for s in sm.find(text, ())] == [(text.index(name), text.index(name) + len(name))]
+
+
+class _FailsOn:
+    """A spaCy pipeline that breaks on one text and works on the others."""
+
+    def __init__(self, nlp, bad: str):
+        self.nlp, self.bad = nlp, bad
+
+    def __call__(self, text):
+        if self.bad in text:
+            raise ValueError("pipeline broke")
+        return self.nlp(text)
+
+
+def test_an_exception_on_one_record_holds_that_record_back(directory, shifts):
+    model = SpacyModel()
+    model._nlp = _FailsOn(model._nlp, "Quince")
+    anon = Pass1Anonymizer(directory, shifts, model=model)
+    assert anon.anonymize(record("Sienna Varga restarted the run.")).record.text == "[person] restarted the run."
+    with pytest.raises(Pass2Unavailable) as e:
+        anon.anonymize(record("Bartholomew Quince restarted the run."))
+    assert "Quince" not in str(e.value)
+    assert anon.anonymize(record("Sienna Varga restarted it.")).record.text == "[person] restarted it."
