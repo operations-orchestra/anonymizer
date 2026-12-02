@@ -1,0 +1,61 @@
+# Detector and operations jargon: words that look like names, initials or nicknames but are not.
+# Team: add a term when a name check trips on it (one term per line; '#' starts a comment).
+# A fuzzy hit on one of these, or an exact single-name hit at the start of a sentence, goes to
+# Pass 2 as a hint instead of being replaced (dev-plan Q15, step 7). Never list a person here.
+
+# HCAL partitions and parts
+HB
+HE
+HF
+HO
+HPD
+SiPM
+QIE
+RBX
+RM
+uTCA
+
+# Subdetectors
+HCAL
+ECAL
+ES
+EB
+EE
+RPC
+CSC
+DT
+GEM
+ME
+MB
+YB
+YE
+PPS
+BRIL
+BCM
+PLT
+Tracker
+Pixel
+
+# Online systems and shift roles
+DQM
+DCS
+DOC
+DAQ
+HLT
+L1
+TCDS
+FED
+RCMS
+OMS
+WbM
+DSS
+HV
+LV
+LHC
+CMS
+SL
+DSL
+DOCs
+BX
+LS
+PU
