@@ -38,9 +38,18 @@ def test_load_reads_every_yaml_file_under_the_folder(tmp_path, people):
     write(tmp_path, "2040-03-01_morning.yaml", shift())
     write(tmp_path, "march/2040-03-02_morning.yaml", shift("2040-03-02T07:00", "2040-03-02T15:00"))
     write(tmp_path, "notes.txt", "not a shift")
-    write(tmp_path, "draft.yml", "not: [a shift")
     shifts = ShiftList.load(people, tmp_path)
     assert sorted(s.path.name for s in shifts.shifts) == ["2040-03-01_morning.yaml", "2040-03-02_morning.yaml"]
+
+
+def test_a_yml_file_stops_start_up(tmp_path, people):
+    # A shift saved as .yml instead of .yaml would otherwise be skipped silently, and the
+    # names in it never matched.
+    write(tmp_path, "a.yaml", shift())
+    bad = write(tmp_path, "march/b.yml", shift())
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, tmp_path)
+    assert err.value.path == bad and "rename it to .yaml" in err.value.message
 
 
 def test_load_defaults_to_the_environment_variable(tmp_path, people, monkeypatch):

@@ -170,7 +170,8 @@ class ShiftList:
     @classmethod
     def load(cls, people: PeopleDirectory, path: os.PathLike | str | None = None) -> "ShiftList":
         """Read every ``*.yaml`` file under ``path`` (default ``$ORCHESTRA_SHIFTLIST``), in
-        subfolders too. Any invalid file stops start-up."""
+        subfolders too. Any invalid file, or any ``*.yml`` file, stops start-up; other files are
+        ignored."""
         if path is None:
             path = os.environ.get(ENV)
             if not path:
@@ -178,6 +179,8 @@ class ShiftList:
         folder = Path(path)
         if not folder.is_dir():
             raise ShiftFileError(folder, 0, "not a folder")
+        for p in sorted(folder.rglob("*.yml")):
+            raise ShiftFileError(p, 0, "shift files must end in .yaml; rename it to .yaml so it is read")
         files = sorted(p for p in folder.rglob("*.yaml") if p.is_file())
         if not files:
             raise ShiftFileError(folder, 0, "no *.yaml shift files in this folder")
