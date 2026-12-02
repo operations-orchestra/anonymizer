@@ -55,7 +55,7 @@ def test_records_load_as_raw_records(toy_set):
 
 
 def test_marks_fill_the_sample_and_unmarked_replacements_count_as_wrong(toy_set, people):
-    score = toy.run(toy_set, *people)
+    score = toy.run(toy_set, *people, model="stub")
     entries = {e["native_id"]: e for e in map(json.loads, (toy_set / "audit" / "sample.jsonl").read_text().splitlines())}
     assert entries["2"]["marked"] == ["Mark", "Mohammad"]
     assert entries["4"]["wrongly_replaced"] == ["Li Hua Yu"]
@@ -68,26 +68,26 @@ def test_a_sampled_record_without_marks_stops_scoring(toy_set, people):
     marks = (toy_set / "marks.jsonl").read_text().splitlines()
     (toy_set / "marks.jsonl").write_text("\n".join(marks[:-1]) + "\n")
     with pytest.raises(ValueError, match="no marks"):
-        toy.run(toy_set, *people)
+        toy.run(toy_set, *people, model="stub")
 
 
 def test_a_second_run_needs_force(toy_set, people):
-    toy.run(toy_set, *people)
+    toy.run(toy_set, *people, model="stub")
     with pytest.raises(FileExistsError):
-        toy.run(toy_set, *people)
-    assert toy.run(toy_set, *people, force=True).records == 4
+        toy.run(toy_set, *people, model="stub")
+    assert toy.run(toy_set, *people, force=True, model="stub").records == 4
 
 
 def test_only_synthetic_people_files(toy_set, tmp_path, people):
     real = tmp_path / "people.yaml"
     real.write_text(people[0].read_text())
     with pytest.raises(ValueError, match="example.yaml"):
-        toy.run(toy_set, real)
+        toy.run(toy_set, real, model="stub")
     assert not (toy_set / "audit").exists()
 
 
 def test_main_prints_the_score(toy_set, people, capsys):
-    assert toy.main([str(toy_set), "--people", str(people[0]), "--overlay", str(people[1])]) == 0
+    assert toy.main([str(toy_set), "--people", str(people[0]), "--overlay", str(people[1]), "--model", "stub"]) == 0
     out = capsys.readouterr().out
     assert "recall 0.500 (2/4 marked occurrences)" in out
     assert "over-redaction 0.333 (1/3 replacements)" in out
@@ -96,7 +96,7 @@ def test_main_prints_the_score(toy_set, people, capsys):
 # --- box 4: the Pass 1 report over every record: replaced, hints, misses, false positives ---
 
 def test_the_report_lists_misses_and_false_positives(toy_set, people):
-    r = toy.report(toy_set, *people)
+    r = toy.report(toy_set, *people, model="stub")
     assert (r.records, r.replaced) == (4, 3)
     assert r.hints == 1                                                   # "Mark confirmed."
     assert r.misses == (("elog", "2", "Mark"), ("elog", "3", "Pieter van der Berg"))
@@ -105,14 +105,14 @@ def test_the_report_lists_misses_and_false_positives(toy_set, people):
 
 
 def test_the_report_needs_no_audit_folder(toy_set, people):
-    toy.report(toy_set, *people)
+    toy.report(toy_set, *people, model="stub")
     assert not (toy_set / "audit").exists()
 
 
 def test_main_prints_the_report(toy_set, people, capsys):
-    toy.main([str(toy_set), "--people", str(people[0])])
+    toy.main([str(toy_set), "--people", str(people[0]), "--model", "stub"])
     out = capsys.readouterr().out
-    assert "Pass 1 on 4 records: 3 replaced, 1 unresolved hints, 2 of 4 marked occurrences missed, 1 false positives" in out
+    assert "Pass 1 + stub on 4 records: 3 replaced (0 by the model), 1 unresolved hints, 2 of 4 marked occurrences missed, 1 false positives" in out
     assert "miss: elog 3: 'Pieter van der Berg'" in out
     assert "false positive: elog 4: 'Li Hua Yu'" in out
 
@@ -126,7 +126,7 @@ def _files(folder):
 @pytest.mark.parametrize("entry", ["run", "report"])
 def test_the_toy_copies_the_oncall_example_into_the_set(toy_set, people, fixture_path, entry):
     assert not (toy_set / toy.ONCALL_DIR).exists()
-    getattr(toy, entry)(toy_set, *people)
+    getattr(toy, entry)(toy_set, *people, model="stub")
     assert _files(toy_set / toy.ONCALL_DIR) == _files(fixture_path("oncall.example"))
 
 
@@ -134,7 +134,7 @@ def test_an_oncall_list_already_in_the_set_is_kept(toy_set, people, fixture_path
     own = toy_set / toy.ONCALL_DIR
     own.mkdir(parents=True)
     (own / "w.yaml").write_text((fixture_path("oncall.example") / "2040-w10_hcal.yaml").read_text())
-    toy.report(toy_set, *people)
+    toy.report(toy_set, *people, model="stub")
     assert [p.name for p in own.iterdir()] == ["w.yaml"]
 
 
@@ -146,5 +146,59 @@ def test_the_oncall_person_is_replaced_in_the_toy_set(toy_set, people):
     rec.write_text(rec.read_text() + json.dumps(line) + "\n")
     mark = {"native_id": "5", "source": "elog", "marked": ["Ingrid Solberg"], "wrongly_replaced": []}
     (toy_set / "marks.jsonl").write_text((toy_set / "marks.jsonl").read_text() + json.dumps(mark) + "\n")
-    r = toy.report(toy_set, *people)
+    r = toy.report(toy_set, *people, model="stub")
     assert ("elog", "5", "Ingrid Solberg") not in r.misses and r.marked == 5
+
+
+# --- step 17, box 2: the toy set through Pass 1 and a spaCy Pass 2 (Q40) ---
+
+class _Finds:
+    """A Pass 2 model that finds the given strings wherever they are in Pass 1's text."""
+
+    def __init__(self, *names):
+        self.names = names
+
+    def find(self, text, hints):
+        import re
+        from anonymizer.types import Span
+        return [Span(m.start(), m.end(), n, "name", "model") for n in self.names
+                for m in re.finditer(re.escape(n), text)]
+
+
+def test_the_report_shows_what_the_model_catches_that_pass1_missed(toy_set, people):
+    r = toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "Mark"))
+    assert r.caught_by_model == (("elog", "2", "Mark"), ("elog", "3", "Pieter van der Berg"))
+    assert r.misses == ()
+    assert r.pass1_misses == (("elog", "2", "Mark"), ("elog", "3", "Pieter van der Berg"))
+    assert (r.found_by_model, r.hints, r.pass1_hints) == (2, 0, 1)    # the sentence-start hint is resolved
+
+
+def test_the_report_shows_the_model_false_positives(toy_set, people):
+    r = toy.report(toy_set, *people, model=_Finds("HBP02"))
+    assert r.model_false_positives == (("elog", "1", "HBP02"),)
+    assert r.false_positives == (("elog", "1", "HBP02"), ("elog", "4", "Li Hua Yu"))
+    assert r.pass1_false_positives == (("elog", "4", "Li Hua Yu"),)
+
+
+def test_the_audit_runs_with_the_model(toy_set, people):
+    score = toy.run(toy_set, *people, model=_Finds("Pieter van der Berg"))
+    assert (score.marked, score.covered) == (4, 3)
+
+
+def test_the_model_is_a_spacy_pipeline_by_name(toy_set, people):
+    from anonymizer.model import ModelLoadError
+    with pytest.raises(ModelLoadError, match="no_such_pipeline"):
+        toy.report(toy_set, *people, model="no_such_pipeline")
+
+
+def test_the_default_model_is_en_core_web_sm(toy_set, people, capsys):
+    toy.main([str(toy_set), "--people", str(people[0])])
+    out = capsys.readouterr().out
+    assert "Pass 1 + en_core_web_sm on 4 records" in out
+    assert "Pass 1 alone: 2 of 4 marked occurrences missed, 1 false positives, 1 unresolved hints" in out
+
+
+def test_the_report_lists_what_the_model_adds(toy_set, people):
+    text = str(toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "HBP02")))
+    assert "caught by the model: elog 3: 'Pieter van der Berg'" in text
+    assert "model false positive: elog 1: 'HBP02'" in text
