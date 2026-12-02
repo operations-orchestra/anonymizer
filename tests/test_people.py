@@ -92,7 +92,7 @@ def test_yaml_directory_is_a_people_directory(example):
 
 
 def test_loads_the_example_directory(example):
-    assert example.ids() == frozenset({123456, 234567, 345678, 456789, 567890})
+    assert example.ids() == frozenset({123456, 234567, 345678, 456789, 567890, 678901})
     assert example.get(123456) == Person(
         id=123456, familyname="Doe", givenname="Jane", emails=("jdoe@example.org",), logins=("jdoe",))
     assert example.get(234567).givenname == "Li Hua"

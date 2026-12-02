@@ -1,10 +1,12 @@
 """Step 3 (Shift list): loading, validation, UTC conversion and the on-shift lookup.
+Step 13 (On-call experts): the on-call folder, read into the same shift list.
 
-Synthetic data only: ``tests/fixtures/shiftlist.example/``, the synthetic people directory, and
-files written to ``tmp_path``. ``$ORCHESTRA_SHIFTLIST`` is cleared by ``conftest.py`` and is
-only ever pointed at ``tmp_path`` here.
+Synthetic data only: ``tests/fixtures/shiftlist.example/``, ``tests/fixtures/oncall.example/``,
+the synthetic people directory, and files written to ``tmp_path``. ``$ORCHESTRA_SHIFTLIST`` and
+``$ORCHESTRA_ONCALL`` are cleared by ``conftest.py`` and only ever pointed at ``tmp_path`` here.
 """
 import textwrap
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -18,6 +20,28 @@ JANE, LIHUA, MO, PIETER, MARK = 123456, 234567, 345678, 456789, 567890
 @pytest.fixture(scope="module")
 def people(fixture_path):
     return YamlPeopleDirectory(fixture_path("people.example.yaml"))
+
+
+@pytest.fixture(scope="module")
+def quiet_folder(tmp_path_factory):
+    """One on-call week in the year 2000, far from every shift tested here."""
+    folder = tmp_path_factory.mktemp("quiet_oncall")
+    write(folder, "2000-w01.yaml", shift("2000-01-03T09:00", "2000-01-10T09:00",
+                                         crew="  - roles: [HCAL on-call]\n    people: [123456]\n"))
+    return folder
+
+
+@pytest.fixture(autouse=True)
+def quiet_oncall(quiet_folder, monkeypatch):
+    """The on-call folder is required (Q27). For the shift-list tests, $ORCHESTRA_ONCALL points
+    at a quiet one."""
+    monkeypatch.setenv("ORCHESTRA_ONCALL", str(quiet_folder))
+    return quiet_folder
+
+
+def shifts_in(shifts: ShiftList, folder: Path) -> tuple:
+    """The shifts read from ``folder``, without the quiet on-call week."""
+    return tuple(s for s in shifts.shifts if s.path.is_relative_to(folder))
 
 
 def shift(start="2040-03-01T07:00", end="2040-03-01T15:00", tz="Europe/Zurich",
@@ -38,8 +62,8 @@ def test_load_reads_every_yaml_file_under_the_folder(tmp_path, people):
     write(tmp_path, "2040-03-01_morning.yaml", shift())
     write(tmp_path, "march/2040-03-02_morning.yaml", shift("2040-03-02T07:00", "2040-03-02T15:00"))
     write(tmp_path, "notes.txt", "not a shift")
-    shifts = ShiftList.load(people, tmp_path)
-    assert sorted(s.path.name for s in shifts.shifts) == ["2040-03-01_morning.yaml", "2040-03-02_morning.yaml"]
+    shifts = shifts_in(ShiftList.load(people, tmp_path), tmp_path)
+    assert sorted(s.path.name for s in shifts) == ["2040-03-01_morning.yaml", "2040-03-02_morning.yaml"]
 
 
 def test_a_yml_file_stops_start_up(tmp_path, people):
@@ -55,7 +79,7 @@ def test_a_yml_file_stops_start_up(tmp_path, people):
 def test_load_defaults_to_the_environment_variable(tmp_path, people, monkeypatch):
     write(tmp_path, "a.yaml", shift())
     monkeypatch.setenv("ORCHESTRA_SHIFTLIST", str(tmp_path))
-    assert len(ShiftList.load(people).shifts) == 1
+    assert len(shifts_in(ShiftList.load(people), tmp_path)) == 1
 
 
 def test_load_without_a_folder_stops_start_up(people):
@@ -79,7 +103,7 @@ def test_files_are_ordered_by_start_then_path(tmp_path, people):
     write(tmp_path, "b.yaml", shift("2040-03-01T07:00", "2040-03-01T15:00"))
     write(tmp_path, "a.yaml", shift("2040-03-01T14:00", "2040-03-01T22:00"))
     write(tmp_path, "c.yaml", shift("2040-03-01T07:00", "2040-03-01T09:00"))
-    assert [s.path.name for s in ShiftList.load(people, tmp_path).shifts] == ["b.yaml", "c.yaml", "a.yaml"]
+    assert [s.path.name for s in shifts_in(ShiftList.load(people, tmp_path), tmp_path)] == ["b.yaml", "c.yaml", "a.yaml"]
 
 
 # --- Box 2: validation; any error stops start-up and names the file and line ---------------
@@ -88,7 +112,7 @@ def test_a_valid_file_gives_its_timezone_and_crew(tmp_path, people):
     write(tmp_path, "a.yaml", shift(crew=(
         "  - roles: [DQM shifter, DCS shifter]\n    people: [123456]\n"
         "  - roles: [HCAL DOC]\n    people: [234567, 345678]\n")))
-    (s,) = ShiftList.load(people, tmp_path).shifts
+    (s,) = shifts_in(ShiftList.load(people, tmp_path), tmp_path)
     assert s.timezone == "Europe/Zurich"
     assert [(p.roles, p.people) for p in s.crew] == [
         (("DQM shifter", "DCS shifter"), (JANE,)), (("HCAL DOC",), (LIHUA, MO))]
@@ -151,7 +175,7 @@ def utc(text: str) -> int:
 
 def one(tmp_path, people, **kw):
     write(tmp_path, "a.yaml", shift(**kw))
-    (s,) = ShiftList.load(people, tmp_path).shifts
+    (s,) = shifts_in(ShiftList.load(people, tmp_path), tmp_path)
     return s
 
 
@@ -176,7 +200,7 @@ def test_the_interval_is_closed(tmp_path, people):
 def test_shifts_are_ordered_by_utc_start_across_time_zones(tmp_path, people):
     write(tmp_path, "a_zurich.yaml", shift("2040-03-01T08:00", "2040-03-01T16:00", "Europe/Zurich"))  # 07:00Z
     write(tmp_path, "b_utc.yaml", shift("2040-03-01T06:30", "2040-03-01T14:00", "UTC"))  # 06:30Z
-    assert [s.path.name for s in ShiftList.load(people, tmp_path).shifts] == ["b_utc.yaml", "a_zurich.yaml"]
+    assert [s.path.name for s in shifts_in(ShiftList.load(people, tmp_path), tmp_path)] == ["b_utc.yaml", "a_zurich.yaml"]
 
 
 def test_an_ambiguous_local_time_widens_the_window(tmp_path, people):
@@ -260,8 +284,8 @@ def test_on_shift_any_of_no_instants_is_empty(handover):
 # --- Box 6: the tracked synthetic shiftlist.example/ ---------------------------------------
 
 @pytest.fixture(scope="module")
-def example(people, fixture_path):
-    return ShiftList.load(people, fixture_path("shiftlist.example"))
+def example(people, fixture_path, quiet_folder):
+    return ShiftList.load(people, fixture_path("shiftlist.example"), quiet_folder)
 
 
 def test_the_example_has_a_hand_over(example):
@@ -337,3 +361,197 @@ def test_one_invalid_file_among_valid_ones_stops_start_up(tmp_path, people, fixt
     write(tmp_path / "list", "2040-03-03_morning.yaml", shift(crew=crew((["DQM shifter"], [999999]))))
     with pytest.raises(ShiftFileError, match="2040-03-03_morning.yaml:6: id 999999"):
         ShiftList.load(people, tmp_path / "list")
+
+
+# === Step 13: on-call experts ===============================================================
+# On-call files use the shift-file format with week-long windows (Q23), in $ORCHESTRA_ONCALL.
+
+INGRID = 678901                                   # on call, never on shift
+WEEK = timedelta(days=7)
+
+
+# --- Box 6: the tracked synthetic oncall.example/ -------------------------------------------
+
+@pytest.fixture(scope="module")
+def oncall_files(people, fixture_path):
+    folder = fixture_path("oncall.example")
+    shifts = ShiftList.load(people, fixture_path("shiftlist.example"), folder).shifts
+    return tuple(s for s in shifts if s.path.parent == folder)
+
+
+def test_the_oncall_example_has_week_long_windows(oncall_files):
+    # Local windows: the last week crosses the change to summer time (2040-03-25), so it is
+    # an hour shorter in UTC.
+    assert oncall_files and all(s.end - s.start == WEEK for s in oncall_files)
+
+
+def test_oncall_roles_say_on_call_by_convention(oncall_files):
+    assert {r for s in oncall_files for p in s.crew for r in p.roles} == {"HCAL on-call"}
+
+
+def test_the_oncall_example_has_a_week_boundary_hand_over_and_a_gap(oncall_files):
+    pairs = list(zip(oncall_files, oncall_files[1:]))
+    assert any(a.t_end == b.t_start for a, b in pairs), "no hand-over at a week boundary"
+    assert any(a.t_end < b.t_start for a, b in pairs), "no gap with nobody on call"
+
+
+def test_one_person_is_on_call_but_never_on_shift(oncall_files, example, people):
+    on_call = {pid for s in oncall_files for p in s.crew for pid in p.people}
+    on_shift = {pid for s in example.shifts for p in s.crew for pid in p.people}
+    assert INGRID in on_call - on_shift and INGRID in people.ids()
+
+
+# --- Box 3: ShiftList.load(people, path, oncall): the on-call folder, same rules (Q27, Q28) --
+
+@pytest.fixture
+def folders(tmp_path):
+    shifts, oncall = tmp_path / "shifts", tmp_path / "oncall"
+    write(shifts, "2040-03-01_morning.yaml", shift())
+    write(oncall, "2040-w09.yaml", shift("2040-02-27T09:00", "2040-03-05T09:00",
+                                         crew=crew((["HCAL on-call"], [INGRID]))))
+    return shifts, oncall
+
+
+def test_load_reads_the_oncall_folder_too(folders, people):
+    shifts, oncall = folders
+    loaded = ShiftList.load(people, shifts, oncall).shifts
+    assert [s.path for s in loaded] == [oncall / "2040-w09.yaml", shifts / "2040-03-01_morning.yaml"]
+
+
+def test_oncall_defaults_to_the_environment_variable(folders, people, monkeypatch):
+    shifts, oncall = folders
+    monkeypatch.setenv("ORCHESTRA_ONCALL", str(oncall))
+    assert len(ShiftList.load(people, shifts).shifts) == 2
+
+
+def test_oncall_unset_stops_start_up(folders, people, monkeypatch):
+    monkeypatch.delenv("ORCHESTRA_ONCALL")
+    with pytest.raises(ShiftFileError, match="no on-call folder given and \\$ORCHESTRA_ONCALL is not set"):
+        ShiftList.load(people, folders[0])
+
+
+def test_oncall_not_a_folder_stops_start_up(folders, people):
+    with pytest.raises(ShiftFileError, match="not a folder") as err:
+        ShiftList.load(people, folders[0], folders[1] / "nowhere")
+    assert err.value.path == folders[1] / "nowhere"
+
+
+def test_oncall_folder_without_yaml_files_stops_start_up(folders, people, tmp_path):
+    write(tmp_path / "empty", "notes.txt", "")
+    with pytest.raises(ShiftFileError, match="no \\*.yaml on-call files"):
+        ShiftList.load(people, folders[0], tmp_path / "empty")
+
+
+def test_a_yml_file_in_the_oncall_folder_stops_start_up(folders, people):
+    bad = write(folders[1], "2040-w10.yml", shift())
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, *folders)
+    assert err.value.path == bad and "rename it to .yaml" in err.value.message
+
+
+@pytest.mark.parametrize("name", INVALID)
+def test_an_invalid_oncall_file_stops_start_up_and_names_file_and_line(folders, people, name):
+    text, line, words = INVALID[name]
+    bad = write(folders[1], "2040-w10.yaml", text)
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, *folders)
+    assert (err.value.path, err.value.line) == (bad, line), str(err.value)
+    assert words in err.value.message
+
+
+# --- Box 4: one merged ShiftList; same or nested folders warn; each file read once (Q29) ----
+
+@pytest.fixture
+def reads(monkeypatch):
+    """The paths ``_read_shift`` is called with, resolved."""
+    from anonymizer import shiftlist
+    calls, real = [], shiftlist._read_shift
+
+    def counting(path, people):
+        calls.append(Path(path).resolve())
+        return real(path, people)
+
+    monkeypatch.setattr(shiftlist, "_read_shift", counting)
+    return calls
+
+
+def test_separate_folders_do_not_warn(folders, people, reads, recwarn):
+    ShiftList.load(people, *folders)
+    assert not recwarn.list and len(reads) == len(set(reads)) == 2
+
+
+def test_the_same_folder_warns_and_reads_each_file_once(folders, people, reads):
+    shifts = folders[0]
+    with pytest.warns(UserWarning) as warned:
+        loaded = ShiftList.load(people, shifts, shifts)
+    (w,) = warned
+    assert str(w.message).count(str(shifts)) == 2 and "on-call" in str(w.message)
+    assert len(reads) == len(set(reads)) == len(loaded.shifts) == 1
+
+
+@pytest.mark.parametrize("inner", ["oncall", "shifts"])
+def test_nested_folders_warn_and_read_each_file_once(tmp_path, people, reads, inner):
+    outer = tmp_path / "outer"
+    write(outer, "2040-03-01_morning.yaml", shift())
+    write(outer / "sub", "2040-w09.yaml", shift("2040-02-27T09:00", "2040-03-05T09:00",
+                                                crew=crew((["HCAL on-call"], [INGRID]))))
+    pair = (outer, outer / "sub") if inner == "oncall" else (outer / "sub", outer)
+    with pytest.warns(UserWarning) as warned:
+        loaded = ShiftList.load(people, *pair)
+    (w,) = warned
+    assert str(outer) in str(w.message) and str(outer / "sub") in str(w.message)
+    assert len(reads) == len(set(reads)) == len(loaded.shifts) == 2
+
+
+def test_the_same_folder_through_a_symlink_is_read_once(folders, people, reads, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(folders[0], target_is_directory=True)
+    with pytest.warns(UserWarning):
+        loaded = ShiftList.load(people, folders[0], link)
+    assert len(reads) == len(loaded.shifts) == 1
+
+
+# --- Box 5: messages shared by both folders say "shift or on-call file" ---------------------
+
+@pytest.mark.parametrize("folder", [0, 1], ids=["shift folder", "on-call folder"])
+@pytest.mark.parametrize("name, text", [("a.yaml", "- not a mapping\n"), ("a.yml", shift())])
+def test_shared_messages_name_both_kinds_of_file(folders, people, folder, name, text):
+    write(folders[folder], name, text)
+    with pytest.raises(ShiftFileError) as err:
+        ShiftList.load(people, *folders)
+    assert "shift or on-call file" in err.value.message
+
+
+# --- Box 8: the plan's test list for on-call, on the tracked examples ----------------------
+# Times are UTC. The on-call hand-over is 2040-03-05 09:00 Zurich = 08:00Z.
+
+@pytest.fixture(scope="module")
+def with_oncall(people, fixture_path):
+    return ShiftList.load(people, fixture_path("shiftlist.example"), fixture_path("oncall.example"))
+
+
+@pytest.mark.parametrize("t, on", [
+    ("2040-03-05T07:59:59", {INGRID: ("HCAL on-call",)}),
+    ("2040-03-05T08:00:00", {INGRID: ("HCAL on-call",), PIETER: ("HCAL on-call",)}),   # closed: both
+    ("2040-03-05T08:00:01", {PIETER: ("HCAL on-call",)}),
+])
+def test_oncall_hand_over_at_the_week_boundary(with_oncall, t, on):
+    assert with_oncall.on_shift(utc(t)) == on
+
+
+def test_oncall_gap_nobody_on_call(with_oncall):
+    assert with_oncall.on_shift(utc("2040-03-12T08:00:01")) == {}
+    assert with_oncall.on_shift(utc("2040-03-15T12:00")) == {}
+
+
+def test_the_oncall_expert_is_on_through_the_night_gap_between_shifts(with_oncall):
+    assert with_oncall.on_shift(utc("2040-03-02T00:00")) == {INGRID: ("HCAL on-call",)}
+
+
+def test_on_shift_and_on_call_at_once_unites_the_roles(tmp_path, people):
+    write(tmp_path / "shifts", "a.yaml", shift(crew=crew((["DQM shifter"], [JANE]))))
+    write(tmp_path / "oncall", "w.yaml", shift("2040-02-27T09:00", "2040-03-05T09:00",
+                                               crew=crew((["DAQ on-call"], [JANE]))))
+    sl = ShiftList.load(people, tmp_path / "shifts", tmp_path / "oncall")
+    assert sl.on_shift(utc("2040-03-01T10:00")) == {JANE: ("DAQ on-call", "DQM shifter")}  # earliest start first
+    assert sl.on_shift_any(utc("2040-03-01T10:00"), utc("2040-03-02T10:00")) == {JANE: ("DAQ on-call", "DQM shifter")}

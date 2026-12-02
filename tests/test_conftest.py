@@ -20,6 +20,7 @@ def test_real_data_env_vars_are_cleared():
     # The Docker image sets these to its mount points; no test may follow them.
     assert "ORCHESTRA_SHIFTLIST" not in os.environ
     assert "ORCHESTRA_PEOPLE" not in os.environ
+    assert "ORCHESTRA_ONCALL" not in os.environ
 
 
 def test_fixture_path_resolves_inside_fixtures(fixture_path, fixtures_dir):
@@ -32,7 +33,7 @@ def test_fixture_path_refuses_to_leave_fixtures(fixture_path, name):
         fixture_path(name)
 
 
-@pytest.mark.parametrize("name", ["people.yaml", "people.overlay.yaml", "shiftlist/a.yaml", "audit/s.jsonl"])
+@pytest.mark.parametrize("name", ["people.yaml", "people.overlay.yaml", "shiftlist/a.yaml", "oncall/a.yaml", "audit/s.jsonl"])
 def test_fixture_path_refuses_real_file_names(fixture_path, name):
     with pytest.raises(ValueError, match="real"):
         fixture_path(name)

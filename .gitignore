@@ -8,9 +8,10 @@ indico_downloads/
 *~
 
 # Real personal data (operations-orchestra/CLAUDE.md, "Personal data: hard rules"):
-# the shift list, the people directory and its overlay, and the audit sample are
+# the shift list, the on-call list, the people directory and its overlay, and the audit sample are
 # never committed. Only synthetic *.example files are tracked.
 shiftlist/
+oncall/
 people.yaml
 people.overlay.yaml
 audit/

@@ -1,10 +1,10 @@
 """Shared fixtures for the anonymizer tests. Synthetic data only.
 
-The tests never read the real shift list, people directory, overlay or audit sample
+The tests never read the real shift list, on-call list, people directory, overlay or audit sample
 (operations-orchestra/CLAUDE.md, "Personal data: hard rules"). Two guards hold that:
 
 - The environment variables that point at real data are cleared for every test, so code
-  under test that falls back to them finds nothing. The Docker image sets both.
+  under test that falls back to them finds nothing. The Docker image sets them all.
 - ``fixture_path`` resolves names only inside ``tests/fixtures/`` and refuses the names
   of the real files, so a fixture cannot be swapped for one.
 
@@ -22,9 +22,9 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 pytest_plugins = ["pytester"]
 
-REAL_DATA_ENV = ("ORCHESTRA_SHIFTLIST", "ORCHESTRA_PEOPLE")
+REAL_DATA_ENV = ("ORCHESTRA_SHIFTLIST", "ORCHESTRA_ONCALL", "ORCHESTRA_PEOPLE")
 REAL_FILE_NAMES = frozenset({"people.yaml", "people.overlay.yaml"})
-REAL_DIR_NAMES = frozenset({"shiftlist", "audit"})
+REAL_DIR_NAMES = frozenset({"shiftlist", "oncall", "audit"})
 
 
 @pytest.fixture(autouse=True)
