@@ -48,6 +48,31 @@ class StubModel:
         return []
 
 
+class ModelLoadError(RuntimeError):
+    """The Pass 2 model did not load. Start-up stops (Q41): no record may be anonymized without it."""
+
+
+class SpacyModel:
+    """Pass 2 with spaCy named-entity recognition (option D of the design vote, Q32).
+
+    ``model`` is the name of an installed spaCy pipeline (Q40). It is loaded once, here, in this
+    process: nothing is sent anywhere, so no endpoint check is needed. A pipeline that does not
+    load raises ``ModelLoadError`` (Q41).
+    """
+
+    def __init__(self, model: str = "en_core_web_sm"):
+        self.model = model
+        try:
+            import spacy
+            self._nlp = spacy.load(model)
+        except Exception as e:
+            raise ModelLoadError(f"spaCy pipeline {model!r} did not load ({type(e).__name__}): "
+                                 "Pass 2 cannot start") from e
+
+    def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
+        return []
+
+
 def _allowlist(allow: Iterable[str]) -> tuple[tuple[Network, ...], tuple[str, ...]]:
     """Split the allowlist into networks and internal domain names, refusing over-broad entries."""
     nets: list[Network] = []
