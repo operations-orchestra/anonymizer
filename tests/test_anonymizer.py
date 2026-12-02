@@ -1,7 +1,7 @@
 """Step 10 (Facade): ``Pass1Anonymizer.anonymize`` from a raw record to an ``Anonymized`` one.
 
 Synthetic people and shifts only: ``fixtures/people.example.yaml``, its overlay and
-``fixtures/shiftlist.example/``. Times are local Europe/Zurich (UTC+1 in March 2040).
+``fixtures/shiftlist.example/`` and ``fixtures/oncall.example/``. Times are local Europe/Zurich (UTC+1 in March 2040).
 """
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -19,7 +19,7 @@ from anonymizer.types import Span
 ZURICH = ZoneInfo("Europe/Zurich")
 MORNING = int(datetime(2040, 3, 1, 10, 0, tzinfo=ZURICH).timestamp())   # Jane, Li Hua
 EVENING = int(datetime(2040, 3, 1, 18, 0, tzinfo=ZURICH).timestamp())   # Mohammad, Mark
-GAP = int(datetime(2040, 3, 2, 3, 0, tzinfo=ZURICH).timestamp())        # nobody
+GAP = int(datetime(2040, 3, 2, 3, 0, tzinfo=ZURICH).timestamp())        # nobody on shift (Ingrid on call)
 
 
 @pytest.fixture(scope="module")
@@ -30,7 +30,7 @@ def directory(fixture_path):
 
 @pytest.fixture(scope="module")
 def shifts(directory, fixture_path):
-    return ShiftList.load(directory, fixture_path("shiftlist.example"))
+    return ShiftList.load(directory, fixture_path("shiftlist.example"), fixture_path("oncall.example"))
 
 
 @pytest.fixture
@@ -151,7 +151,8 @@ def test_variants_are_built_once_per_crew(anon, builds):
     assert len(builds) == 1
     anon.anonymize(record("Mark Ellis paged.", t_event=EVENING, t_recorded=EVENING))
     anon.anonymize(record("Jane Doe again.", native_id="3"))
-    assert builds == [frozenset({123456, 234567}), frozenset({345678, 567890})]
+    # Ingrid Solberg (678901) is on call all week, so she is in every crew (Q24).
+    assert builds == [frozenset({123456, 234567, 678901}), frozenset({345678, 567890, 678901})]
 
 
 def test_the_cache_is_bounded(directory, shifts, builds):

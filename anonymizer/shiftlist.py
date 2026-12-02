@@ -1,4 +1,5 @@
-"""Shift list: who was on shift, and in which roles (design, "Shift list"; dev-plan step 3).
+"""Shift list: who was on shift or on call, and in which roles (design, "Shift list"; dev-plan
+steps 3 and 13).
 
 One YAML file per shift, under ``$ORCHESTRA_SHIFTLIST``:
 
@@ -9,8 +10,12 @@ One YAML file per shift, under ``$ORCHESTRA_SHIFTLIST``:
       - roles:  [DQM shifter, DCS shifter]
         people: [123456]
 
-The real shift list never leaves its machine (operations-orchestra/CLAUDE.md). Only the
-synthetic ``tests/fixtures/shiftlist.example/`` is tracked.
+On-call experts are in their own folder, ``$ORCHESTRA_ONCALL``, in the same format with long
+windows (typically a week), and are matched exactly like people on shift (dev-plan Q23, Q24).
+Both folders are read into one ``ShiftList``.
+
+The real shift list and on-call list never leave their machine (operations-orchestra/CLAUDE.md).
+Only the synthetic ``tests/fixtures/shiftlist.example/`` and ``oncall.example/`` are tracked.
 """
 from __future__ import annotations
 
@@ -26,9 +31,10 @@ import yaml
 from anonymizer._yamlfile import DataFileError, YamlFile
 from anonymizer.people import PeopleDirectory
 
-__all__ = ["ENV", "Posting", "Shift", "ShiftFileError", "ShiftList"]
+__all__ = ["ENV", "ONCALL_ENV", "Posting", "Shift", "ShiftFileError", "ShiftList"]
 
 ENV = "ORCHESTRA_SHIFTLIST"
+ONCALL_ENV = "ORCHESTRA_ONCALL"
 
 
 class ShiftFileError(DataFileError):
@@ -161,30 +167,43 @@ def _read_shift(path: Path, people: PeopleDirectory) -> Shift:
     return Shift(path, start, end, zone, crew, t_start, t_end)
 
 
+def _yaml_files(path: os.PathLike | str | None, env: str, folder_name: str, kind: str) -> list[Path]:
+    """The ``*.yaml`` files under ``path`` (default ``$env``), sorted. A missing folder, a
+    ``*.yml`` file, or no ``*.yaml`` file stops start-up: a list that is silently empty would let
+    every name through Pass 1."""
+    if path is None:
+        path = os.environ.get(env)
+        if not path:
+            raise ShiftFileError(f"${env}", 0, f"no {folder_name} folder given and ${env} is not set")
+    folder = Path(path)
+    if not folder.is_dir():
+        raise ShiftFileError(folder, 0, f"not a folder (the {folder_name} folder)")
+    for p in sorted(folder.rglob("*.yml")):
+        raise ShiftFileError(p, 0, "shift files must end in .yaml; rename it to .yaml so it is read")
+    files = sorted(p for p in folder.rglob("*.yaml") if p.is_file())
+    if not files:
+        raise ShiftFileError(folder, 0, f"no *.yaml {kind} files in this folder")
+    return files
+
+
 class ShiftList:
-    """Every shift, read once at start-up."""
+    """Every shift and on-call window, read once at start-up. A ``Shift`` carries no shift or
+    on-call tag: both are matched the same way (Q24, Q28)."""
 
     def __init__(self, shifts):
         self.shifts: tuple[Shift, ...] = tuple(sorted(shifts, key=lambda s: (s.t_start, str(s.path))))
 
     @classmethod
-    def load(cls, people: PeopleDirectory, path: os.PathLike | str | None = None) -> "ShiftList":
-        """Read every ``*.yaml`` file under ``path`` (default ``$ORCHESTRA_SHIFTLIST``), in
-        subfolders too. Any invalid file, or any ``*.yml`` file, stops start-up; other files are
+    def load(cls, people: PeopleDirectory, path: os.PathLike | str | None = None,
+             oncall: os.PathLike | str | None = None) -> "ShiftList":
+        """Read every ``*.yaml`` file under the shift-list folder ``path`` (default
+        ``$ORCHESTRA_SHIFTLIST``) and the on-call folder ``oncall`` (default
+        ``$ORCHESTRA_ONCALL``), in subfolders too, into one shift list (Q28). Both folders are
+        required (Q27). Any invalid file, or any ``*.yml`` file, stops start-up; other files are
         ignored."""
-        if path is None:
-            path = os.environ.get(ENV)
-            if not path:
-                raise ShiftFileError(f"${ENV}", 0, f"no shift-list folder given and ${ENV} is not set")
-        folder = Path(path)
-        if not folder.is_dir():
-            raise ShiftFileError(folder, 0, "not a folder")
-        for p in sorted(folder.rglob("*.yml")):
-            raise ShiftFileError(p, 0, "shift files must end in .yaml; rename it to .yaml so it is read")
-        files = sorted(p for p in folder.rglob("*.yaml") if p.is_file())
-        if not files:
-            raise ShiftFileError(folder, 0, "no *.yaml shift files in this folder")
-        return cls(_read_shift(p, people) for p in files)
+        shift_files = _yaml_files(path, ENV, "shift-list", "shift")
+        oncall_files = _yaml_files(oncall, ONCALL_ENV, "on-call", "on-call")
+        return cls(_read_shift(p, people) for p in shift_files + oncall_files)
 
     def on_shift(self, t: int) -> dict[int, tuple[str, ...]]:
         """Everyone on shift at epoch second ``t``, each with their roles: the union over every

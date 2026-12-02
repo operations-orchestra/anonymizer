@@ -37,6 +37,7 @@ def toy_set(tmp_path, fixture_path):
     (raw / "records.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
     (tmp_path / "marks.jsonl").write_text("".join(json.dumps(m) + "\n" for m in marks))
     shutil.copytree(fixture_path("shiftlist.example"), tmp_path / "source" / "shiftlist.example")
+    shutil.copytree(fixture_path("oncall.example"), tmp_path / "source" / "oncall.example")
     return tmp_path
 
 

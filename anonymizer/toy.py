@@ -4,6 +4,7 @@ A toy set is what ``orchestra synth --people people.example.yaml`` writes into i
 
   source/raw_text/records.jsonl   raw records with invented names, one per line
   source/shiftlist.example/       the synthetic shift list for them
+  source/oncall.example/          the synthetic on-call list (dev-plan Q31)
   marks.jsonl                     the names the generator inserted, in the audit's format (Q20)
 
 ``run`` anonymizes every record, draws and exports the audit sample into ``<toy set>/audit/``
@@ -37,11 +38,12 @@ from anonymizer.model import Pass2Unavailable
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.shiftlist import ShiftList
 
-__all__ = ["MARKS_FILE", "RECORDS_FILE", "SHIFTLIST_DIR", "Pass1Report", "apply_marks", "load_records",
+__all__ = ["MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "Pass1Report", "apply_marks", "load_records",
            "main", "report", "run"]
 
 RECORDS_FILE = "source/raw_text/records.jsonl"
 SHIFTLIST_DIR = "source/shiftlist.example"
+ONCALL_DIR = "source/oncall.example"
 MARKS_FILE = "marks.jsonl"
 
 
@@ -95,7 +97,7 @@ def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathL
     if overlay is not None:
         _check_example(overlay)
     directory = YamlPeopleDirectory(people, overlay)
-    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR))
+    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR))
 
 
 def run(toy_set: os.PathLike | str, people: os.PathLike | str, overlay: Optional[os.PathLike | str] = None,
