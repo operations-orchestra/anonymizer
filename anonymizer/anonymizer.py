@@ -24,7 +24,7 @@ from anonymizer import Anonymized
 from anonymizer import audit as _audit
 from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
-from anonymizer.model import Pass2Unavailable, SpanModel, StubModel, run_pass2
+from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.people import PeopleDirectory
 from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern
 from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original
@@ -66,7 +66,10 @@ def _union(spans: Iterable[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
 
 
 class Pass1Anonymizer:
-    """Pass 1 (shift list and people directory) followed by Pass 2 (``model``, a stub by default).
+    """Pass 1 (shift list and people directory) followed by Pass 2 (``model``).
+
+    ``model`` is a required setting, so no caller runs without Pass 2 by accident: a
+    ``model.SpacyModel`` in use, a ``model.StubModel`` (finds nothing) in tests.
 
     ``phone_countries`` are the countries whose national phone numbers Pass 1 replaces
     (``phones.phone_pattern``, Q45); numbers written with ``+`` are replaced whatever the country.
@@ -75,12 +78,12 @@ class Pass1Anonymizer:
     the ``cache_size`` crews used last: records arrive roughly in time order, so a few suffice.
     """
 
-    def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: Optional[SpanModel] = None,
+    def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: SpanModel,
                  words: Optional[frozenset[str]] = None, cache_size: int = 64,
                  phone_countries: tuple[str, ...] = DEFAULT_COUNTRIES):
         self.people = people
         self.shifts = shifts
-        self.model = model if model is not None else StubModel()
+        self.model = model
         self.words = words if words is not None else common_words()
         self.phones = phone_pattern(phone_countries)
         self._cache: OrderedDict[frozenset[int], tuple[Variant, ...]] = OrderedDict()

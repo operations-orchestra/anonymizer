@@ -12,6 +12,7 @@ from adapters.base import RawRecord
 
 from anonymizer import Pass2Unavailable
 from anonymizer.anonymizer import Pass1Anonymizer
+from anonymizer.model import StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
@@ -35,7 +36,7 @@ def shifts(directory, fixture_path):
 
 @pytest.fixture
 def anon(directory, shifts):
-    return Pass1Anonymizer(directory, shifts)
+    return Pass1Anonymizer(directory, shifts, StubModel())
 
 
 def record(text="", t_event=MORNING, t_recorded=MORNING, author=None, fields=None, **kw):
@@ -156,7 +157,7 @@ def test_variants_are_built_once_per_crew(anon, builds):
 
 
 def test_the_cache_is_bounded(directory, shifts, builds):
-    anon = Pass1Anonymizer(directory, shifts, cache_size=1)
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), cache_size=1)
     for t in (MORNING, EVENING, MORNING):
         anon.anonymize(record("x", t_event=t, t_recorded=t))
     assert len(builds) == 3
@@ -166,7 +167,7 @@ def test_the_cache_is_bounded(directory, shifts, builds):
 
 def test_trace_counts_unresolved_hints(directory, shifts):
     text = "The tracker tripped. Mark the run bad."          # Mark at a sentence start: a hint
-    t = Pass1Anonymizer(directory, shifts).trace(record(text, t_event=EVENING, t_recorded=EVENING))
+    t = Pass1Anonymizer(directory, shifts, StubModel()).trace(record(text, t_event=EVENING, t_recorded=EVENING))
     assert t.unresolved_hints == 1 and t.raw.text == text
     assert t.anonymized.record.text == text
 
@@ -229,7 +230,7 @@ def test_audit_leaves_out_records_held_back(directory, shifts, tmp_path):
 def test_synthetic_records_end_to_end(directory, shifts, tmp_path):
     import json
     from anonymizer.audit import score
-    anon = Pass1Anonymizer(directory, shifts)                     # stub Pass 2, tracked word lists
+    anon = Pass1Anonymizer(directory, shifts, StubModel())        # stub Pass 2, tracked word lists
     records = [
         record("Jane Doe and Li Hua Yu checked HBP02; cc jdoe@example.org.", native_id="1",
                author="jdoe", fields={"shifter": "Li Hua Yu", "runs": [1, 2]}),
@@ -305,7 +306,7 @@ def test_on_shift_and_on_call_at_once_gets_the_union(directory, fixture_path, tm
     # Jane on call for the week as well as on the morning shift: one token with both roles.
     (tmp_path / "w.yaml").write_text("start: 2040-02-27T09:00\nend: 2040-03-05T09:00\ntimezone: Europe/Zurich\n"
                                      "crew:\n  - roles: [DAQ on-call]\n    people: [123456]\n")
-    anon = Pass1Anonymizer(directory, ShiftList.load(directory, fixture_path("shiftlist.example"), tmp_path))
+    anon = Pass1Anonymizer(directory, ShiftList.load(directory, fixture_path("shiftlist.example"), tmp_path), StubModel())
     a = anon.anonymize(record("Jane Doe paged.", author="jdoe"))
     assert a.record.text == "[DAQ on-call/DQM shifter/DCS shifter] paged."
     assert a.author_role == "DAQ on-call/DQM shifter/DCS shifter"

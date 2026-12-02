@@ -40,7 +40,7 @@ from adapters.base import RawRecord
 
 from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occurrences, score
-from anonymizer.model import Pass2Unavailable
+from anonymizer.model import Pass2Unavailable, StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.shiftlist import ShiftList
 
@@ -109,7 +109,8 @@ def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathL
             raise FileNotFoundError(f"{EXAMPLE_ONCALL}: the tracked on-call example is missing; "
                                     f"put an on-call list in {out / ONCALL_DIR}")
         shutil.copytree(EXAMPLE_ONCALL, out / ONCALL_DIR)
-    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR))
+    # Pass 1 only until step 17 runs the toy set with SpacyModel; the stub keeps step 11's numbers.
+    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR), StubModel())
 
 
 def run(toy_set: os.PathLike | str, people: os.PathLike | str, overlay: Optional[os.PathLike | str] = None,

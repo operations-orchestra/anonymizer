@@ -8,8 +8,8 @@ The tests never read the real shift list, on-call list, people directory, overla
 - ``fixture_path`` resolves names only inside ``tests/fixtures/`` and refuses the names
   of the real files, so a fixture cannot be swapped for one.
 
-Tests marked ``@pytest.mark.model`` talk to a real Pass 2 model and are skipped unless pytest
-is given ``--run-model``.
+Tests marked ``@pytest.mark.model`` run the real Pass 2 model (``SpacyModel``) on whole texts and
+are skipped unless pytest is given ``--run-model``.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ def fixture_path() -> Callable[[str], Path]:
 
 def pytest_addoption(parser):
     parser.addoption("--run-model", action="store_true", default=False,
-                     help="run the tests marked 'model', which need a local Pass 2 model endpoint")
+                     help="run the tests marked 'model', which run the real Pass 2 model (SpacyModel)")
 
 
 def pytest_configure(config):

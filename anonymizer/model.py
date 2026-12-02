@@ -7,10 +7,11 @@ replacement (``replace.pass2``).
 from __future__ import annotations
 
 import ipaddress
-from typing import Iterable, Protocol, Sequence, Union, runtime_checkable
+from typing import Iterable, Optional, Protocol, Sequence, Union, runtime_checkable
 from urllib.parse import urlsplit
 
 from .types import Pass1Result, Span
+from .wordlists import jargon_terms
 
 Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 
@@ -46,6 +47,37 @@ class StubModel:
 
     def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
         return []
+
+
+class ModelLoadError(RuntimeError):
+    """The Pass 2 model did not load. Start-up stops (Q41): no record may be anonymized without it."""
+
+
+class SpacyModel:
+    """Pass 2 with spaCy named-entity recognition (option D of the design vote, Q32).
+
+    Only PERSON entities are returned, as ``Span(kind="name", reason="model")`` (Q35); the other
+    entity types are left alone. A PERSON span whose text is a ``jargon.txt`` entry, compared as
+    written (case-sensitive), is dropped (Q39).
+
+    ``model`` is the name of an installed spaCy pipeline (Q40). It is loaded once, here, in this
+    process: nothing is sent anywhere, so no endpoint check is needed. A pipeline that does not
+    load raises ``ModelLoadError`` (Q41).
+    """
+
+    def __init__(self, model: str = "en_core_web_sm", jargon: Optional[Iterable[str]] = None):
+        self.model = model
+        self.jargon = jargon_terms() if jargon is None else frozenset(jargon)
+        try:
+            import spacy
+            self._nlp = spacy.load(model)
+        except Exception as e:
+            raise ModelLoadError(f"spaCy pipeline {model!r} did not load ({type(e).__name__}): "
+                                 "Pass 2 cannot start") from e
+
+    def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
+        return [Span(e.start_char, e.end_char, e.text, "name", "model")
+                for e in self._nlp(text).ents if e.label_ == "PERSON" and e.text not in self.jargon]
 
 
 def _allowlist(allow: Iterable[str]) -> tuple[tuple[Network, ...], tuple[str, ...]]:

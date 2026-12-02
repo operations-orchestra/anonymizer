@@ -4,13 +4,13 @@ No model and no network: the protocol is exercised with the stub and with test d
 and the endpoint check only parses URLs (it never resolves or connects).
 """
 import inspect
-import os
 from pathlib import Path
 
 import pytest
 
 import anonymizer
-from anonymizer.model import EndpointRefused, Pass2Unavailable, SpanModel, StubModel, check_endpoint, run_pass2
+from anonymizer.model import (EndpointRefused, Pass2Unavailable, SpacyModel, SpanModel, StubModel, check_endpoint,
+                              run_pass2)
 from anonymizer.types import Pass1Result, Span
 
 TEXT = "Called [HCAL DOC] about HBP02; Mark said fine."
@@ -199,7 +199,7 @@ def test_pass2_unavailable_is_exported_by_the_package():
     assert anonymizer.Pass2Unavailable is Pass2Unavailable
 
 
-# --- box 5: tests marked ``model`` run only with ``--run-model`` (a real Pass 2 endpoint) ---
+# --- box 5: tests marked ``model`` run only with ``--run-model`` (the real Pass 2 model) ---
 
 MARKED = """
 import pytest
@@ -232,14 +232,10 @@ def test_the_model_marker_is_registered(with_our_conftest):
     with_our_conftest.runpytest("-p", "no:cacheprovider", "--strict-markers").assert_outcomes(passed=1, skipped=1)
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def span_model():
-    """The real Pass 2 model, at ``$ORCHESTRA_MODEL_ENDPOINT`` (checked: local or private only)."""
-    url = os.environ.get("ORCHESTRA_MODEL_ENDPOINT")
-    if not url:
-        pytest.skip("set ORCHESTRA_MODEL_ENDPOINT to a local or private Pass 2 endpoint")
-    check_endpoint(url)
-    pytest.skip("no Pass 2 client yet: the model is chosen by team vote (design, open section)")
+    """The real Pass 2 model: ``SpacyModel`` with its default pipeline, in this process (step 15)."""
+    return SpacyModel()
 
 
 @pytest.mark.model
