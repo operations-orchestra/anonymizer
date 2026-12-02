@@ -1,6 +1,12 @@
 """Normalisation: the folded form names and text are compared in (design, "Matching"; dev-plan step 4).
 
 Folding is NFKC, case-folding, and accent stripping, so José, JOSÉ and Jose compare equal.
+Folding can change the length of the text (ß → ss, ﬁ → fi, e + U+0301 → e), so each folded
+character keeps the span of original characters it came from: matches found in the folded text
+are mapped back to the original with ``Normalised.to_original``.
+
+Each original character is folded on its own, so the map is exact. This differs from folding
+the whole string only where NFKC would compose across characters (conjoining Hangul jamo).
 """
 from __future__ import annotations
 
@@ -30,10 +36,34 @@ def _fold(chunk: str) -> str:
 
 @dataclass(frozen=True)
 class Normalised:
-    """Folded text."""
+    """Folded text, and for each folded character the original span ``[starts[i], ends[i])``."""
 
     text: str
+    starts: tuple[int, ...]
+    ends: tuple[int, ...]
+    original_length: int
+
+    def to_original(self, start: int, end: int) -> tuple[int, int]:
+        """The original span that the folded span ``[start, end)`` came from.
+
+        A folded span that starts or ends inside an expanded character (the "i" of ﬁ) widens to
+        the whole original character.
+        """
+        if not 0 <= start <= end <= len(self.text):
+            raise ValueError(f"span [{start}, {end}) is not inside the folded text (length {len(self.text)})")
+        if start == end:
+            at = self.starts[start] if start < len(self.text) else self.original_length
+            return at, at
+        return self.starts[start], self.ends[end - 1]
 
 
 def normalise(text: str) -> Normalised:
-    return Normalised(_fold(text))
+    out: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+    for i, ch in enumerate(text):
+        folded = _fold(ch)
+        out.append(folded)
+        starts.extend([i] * len(folded))
+        ends.extend([i + 1] * len(folded))
+    return Normalised("".join(out), tuple(starts), tuple(ends), len(text))
