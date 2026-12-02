@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
-from anonymizer.normalise import normalise, particle_forms, variant_forms
+from anonymizer.normalise import family_parts, normalise, particle_forms, variant_forms
 from anonymizer.people import Person
 from anonymizer.types import Kind
 
@@ -73,6 +73,12 @@ def person_variants(person: Person, words: frozenset[str]) -> frozenset[Variant]
     for i in _given_initials(person.givenname):
         for f in families:
             add(f"{i} {f}")
+    for g in givens:
+        add(g)
+        for word in g.split(" "):
+            add(word)
+    for f in families | family_parts(person.familyname):
+        add(f)
     return frozenset(Variant(form, kind, person.id) for form, kind in found)
 
 

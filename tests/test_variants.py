@@ -69,3 +69,27 @@ def test_given_name_plus_initial():
 def test_initials_follow_the_folded_name():
     f = forms(Person(id=2, familyname="Ångström", givenname="Émile"))
     assert {"e angstrom", "e. angstrom", "emile a."} <= f
+
+
+# --- box 1c: given name alone, family name alone, and each of its family_parts --------------
+
+def test_given_name_alone_whole_and_joined():
+    assert {"li hua", "lihua"} <= forms(LI_HUA)
+
+
+def test_each_given_name_alone():
+    assert {"jean", "pierre", "jean pierre", "jeanpierre"} <= forms(
+        Person(id=3, familyname="Martin", givenname="Jean-Pierre"))
+
+
+def test_family_name_alone_with_and_without_particles():
+    assert {"van der berg", "berg"} <= forms(Person(id=4, familyname="van der Berg", givenname="Pieter"))
+
+
+def test_each_family_part_alone():
+    f = forms(Person(id=5, familyname="Espinoza García", givenname="Ana"))
+    assert {"espinoza garcia", "espinoza", "garcia"} <= f
+
+
+def test_transliterated_family_name_alone():
+    assert {"muller", "mueller"} <= forms(Person(id=6, familyname="Müller", givenname="Anna"))
