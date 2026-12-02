@@ -15,6 +15,8 @@ from typing import Iterator, Protocol, runtime_checkable
 
 import yaml
 
+from anonymizer._yamlfile import DataFileError, YamlFile
+
 __all__ = ["PeopleDirectory", "PeopleFileError", "Person", "YamlPeopleDirectory"]
 
 
@@ -80,32 +82,16 @@ OVERLAY_FIELDS = ("nicknames", "spellings", "aliases")
 REQUIRED_FIELDS = ("familyname", "givenname")
 
 
-class PeopleFileError(ValueError):
+class PeopleFileError(DataFileError):
     """A people or overlay file is invalid. Start-up stops: a silently skipped entry would leak
     names (design, "Validation"). The message starts with ``<path>:<line>:``."""
 
-    def __init__(self, path: os.PathLike | str, line: int, message: str):
-        self.path, self.line, self.message = Path(path), line, message
-        super().__init__(f"{self.path}:{line}: {message}")
 
-
-class _File:
-    """One YAML file, read as a node tree so that every error can name its line."""
+class _File(YamlFile):
+    """One people or overlay file, read as a node tree so that every error can name its line."""
 
     def __init__(self, path: os.PathLike | str):
-        self.path = Path(path)
-        self._loader = yaml.SafeLoader(self.path.read_text(encoding="utf-8"))
-        try:
-            self.root = self._loader.get_single_node()
-        except yaml.YAMLError as e:
-            mark = getattr(e, "problem_mark", None) or getattr(e, "context_mark", None)
-            raise PeopleFileError(self.path, mark.line + 1 if mark else 1, f"invalid YAML: {e}") from None
-
-    def error(self, node, message: str) -> PeopleFileError:
-        return PeopleFileError(self.path, node.start_mark.line + 1 if node is not None else 1, message)
-
-    def value(self, node):
-        return self._loader.construct_object(node, deep=True)
+        super().__init__(path, PeopleFileError)
 
     def entries(self) -> Iterator[tuple[int, yaml.Node, yaml.Node]]:
         """(id, key node, value node) for every top-level entry, each value a mapping."""
