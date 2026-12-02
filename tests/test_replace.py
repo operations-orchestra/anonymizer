@@ -239,3 +239,22 @@ def test_offsets_through_both_passes(directory):
     assert final == ("[Tracker DOC] checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; "
                      "[person] said [DQM shifter/DCS shifter]'s fix works.\n[Tracker DOC]: ok, cc [DQM shifter].")
     assert len(applied) == 3
+
+
+# --- step 10: offsets in the rewritten text, mapped back to the original ---
+
+def test_to_original_maps_around_and_over_tokens(on_shift):
+    from anonymizer.replace import pass1_edits, to_original
+    text = "Jane Doe's run, then Li Hua Yu."
+    r = run(text, on_shift)
+    assert r.text == "[HCAL DOC]'s run, then [DQM shifter]."
+    edits = pass1_edits(text, r.replaced, ROLES)
+    def back(sub):
+        i = r.text.index(sub)
+        a, b = to_original(edits, i, i + len(sub))
+        return text[a:b]
+    assert back("run") == "run"
+    assert back(".") == "."
+    assert back("then [DQM") == "then Li Hua Yu"
+    assert back("DOC]'s run") == "Jane Doe's run"
+    assert back("[HCAL DOC]'s") == "Jane Doe's"

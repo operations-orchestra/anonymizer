@@ -7,8 +7,10 @@ first pass missed. No key from name to role is kept, so the result cannot be rev
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from pathlib import Path
+from typing import Iterable, Optional, Protocol
 
 from adapters.base import RawRecord
 
@@ -53,6 +55,10 @@ class Anonymizer(Protocol):
         """
         raise NotImplementedError
 
-    def audit(self, sample: list[RawRecord], marked: list[list[str]]) -> float:
-        """Recall on a sample in which experts marked every name: the fraction removed."""
+    def audit(self, records: Iterable[RawRecord], dir: os.PathLike | str, *, n: int = 200, seed: int = 0,
+              hint_cap: int = 50) -> Path:
+        """Write a seeded sample of ``records``, stratified by source plus records with unresolved
+        hints, raw and anonymized, into the git-ignored ``dir`` for review (Q17–Q19). Returns the
+        file. Reviewers mark the names they find; ``audit.score(dir)`` then gives recall and
+        over-redaction, and only those aggregates are printed."""
         raise NotImplementedError
