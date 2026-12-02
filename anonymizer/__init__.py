@@ -19,9 +19,10 @@ __all__ = ["Anonymized", "Anonymizer", "Pass1Result", "Span"]
 STATUS = "skeleton"
 ROLE = "Replaces names with operational roles, in two passes, keeping no key."
 EXAMPLE = {
-    "input": "RawRecord(author='Jane Doe', text='Called Jane D. about the hot towers around HBP02.')",
-    "output": "Anonymized(author_role='DQM shifter', text='Called [HCAL DOC] about the hot towers around HBP02.', "
-              "replaced=1, removed=0, found_by_model=1)",
+    "input": "RawRecord(author='Jane Doe', text='Called Jane D. about the hot towers around HBP02; "
+             "cc jdoe@example.org.')",
+    "output": "Anonymized(author_role='HCAL DOC', text='Called [HCAL DOC] about the hot towers around HBP02; "
+              "cc [email].', replaced=1, removed=1, found_by_model=0)",
     "produces": "elog/shift_note",
 }
 

@@ -2,6 +2,7 @@
 import ast
 import dataclasses
 import inspect
+import re
 
 import pytest
 
@@ -119,3 +120,37 @@ def test_anonymized_docstring_names_the_tokens():
     doc = inspect.getdoc(anonymizer.Anonymized)
     for token in ("[<role>]", "[person]", "[email]"):
         assert token in doc
+
+
+# --- EXAMPLE matches the replacement tokens -----------------------------------------------
+
+
+TOKEN = re.compile(r"\[([^\]]+)\]")
+
+
+def _call_kwargs(src: str) -> dict:
+    call = ast.parse(src, mode="eval").body
+    return {kw.arg: ast.literal_eval(kw.value) for kw in call.keywords}
+
+
+def test_example_counts_match_its_tokens():
+    out = _call_kwargs(anonymizer.EXAMPLE["output"])
+    tokens = TOKEN.findall(out["text"])
+    roles = [t for t in tokens if t not in ("person", "email")]
+    assert out["replaced"] == len(roles)
+    assert out["removed"] == len(tokens) - len(roles)
+    assert out["found_by_model"] == 0          # Q10: no Pass 2 yet
+
+
+def test_example_author_role_is_the_role_of_their_own_name():
+    # The author named in the text is the same person on shift: one role, written the same way.
+    inp = _call_kwargs(anonymizer.EXAMPLE["input"])
+    out = _call_kwargs(anonymizer.EXAMPLE["output"])
+    assert inp["author"].split()[0] in inp["text"]
+    assert f"[{out['author_role']}]" in out["text"]
+
+
+def test_example_output_keeps_no_address():
+    inp = _call_kwargs(anonymizer.EXAMPLE["input"])
+    out = _call_kwargs(anonymizer.EXAMPLE["output"])
+    assert "@" in inp["text"] and "@" not in out["text"] and "[email]" in out["text"]
