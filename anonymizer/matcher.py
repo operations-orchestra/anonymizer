@@ -25,6 +25,9 @@ position rule (Q15): replaced when capitalised mid-sentence ("Called Mark"); a h
 (``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and
 nothing at all in lower case mid-sentence, where it is the ordinary word.
 
+Every e-mail address is replaced (Q5): a known address keeps its owner (``exact``), any other one
+has none (``pattern``). Nothing inside an address is matched apart from it.
+
 Hints never cover a replaced span: a hint within one is dropped.
 """
 from __future__ import annotations
@@ -150,11 +153,26 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         for v in vs:
             reason = "ambiguous-word" if word or v.common_word else "fuzzy"
             found.setdefault((a, b, reason), []).append(v)
+    emails = [_email(text, m, found) for m in _EMAIL.finditer(text)]
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
+    spans = emails + [s for s in spans if not any(_overlap(s, e) for e in emails)]
     candidates = [s for s in spans if s.reason not in _HINTS]
     replaced = [s for s in candidates if not any(_inside(s, o) for o in candidates if o is not s)]
     hints = [h for h in spans if h.reason in _HINTS and not any(_covers(o, h) for o in replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
+
+
+_EMAIL = re.compile(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _email(text: str, m: re.Match, found: dict) -> Span:
+    """The span of an address; its owners are the people one of whose e-mail variants is exactly it."""
+    owners = {v.person_id for v in found.get((m.start(), m.end(), "exact"), ()) if v.kind == "email"}
+    return Span(m.start(), m.end(), m.group(), "email", "exact" if owners else "pattern", tuple(sorted(owners)))
+
+
+def _overlap(s: Span, o: Span) -> bool:
+    return s.start < o.end and o.start < s.end
 
 
 _HINTS = frozenset({"ambiguous-word", "common-word"})

@@ -22,6 +22,7 @@ REASONS: frozenset[str] = frozenset({
     "short",           # a name of 3 characters or fewer, whole word, case-sensitive
     "shared-name",     # one form, several people on shift
     "overlap",         # lost to a longer or more leftward match (Q7): a hint
+    "pattern",         # an e-mail address that belongs to no one on shift
     "model",           # found by Pass 2
 })
 

@@ -217,3 +217,31 @@ def test_the_rule_applies_to_short_names_too():
     assert [s.text for s in will("Called Al about it.").replaced] == ["Al"]
     m = will("Al called.")
     assert m.replaced == () and [(s.text, s.reason) for s in m.hints] == [("Al", "common-word")]
+
+
+# --- box 6: any e-mail address --------------------------------------------------------------
+
+def test_a_known_address_is_an_email_span_of_its_owner(on_shift):
+    m = match("cc jdoe@example.org.", on_shift, NO_WORDS)
+    assert [(s.text, s.kind, s.reason, s.person_ids) for s in m.replaced] == [
+        ("jdoe@example.org", "email", "exact", (JANE,))]
+
+
+def test_an_address_is_compared_folded(on_shift):
+    m = match("Mail: JDoe@Example.ORG", on_shift, NO_WORDS)
+    assert [(s.text, s.person_ids) for s in m.replaced] == [("JDoe@Example.ORG", (JANE,))]
+
+
+def test_any_other_address_is_an_email_span_with_no_owner(on_shift):
+    m = match("Ask hcal-ops.list+night@lists.example.net or j.smith@sub.example.com today",
+              on_shift, NO_WORDS)
+    assert [(s.text, s.kind, s.reason, s.person_ids) for s in m.replaced] == [
+        ("hcal-ops.list+night@lists.example.net", "email", "pattern", ()),
+        ("j.smith@sub.example.com", "email", "pattern", ())]
+
+
+def test_names_and_logins_inside_an_address_are_not_matched_apart(on_shift):
+    # lihua.yu holds the given name, the family name and nothing else to replace on its own.
+    m = match("<lihua.yu@example.org>, <mark.ellis@example.org>", on_shift, NO_WORDS)
+    assert [s.kind for s in m.replaced] == ["email", "email"]
+    assert m.hints == ()
