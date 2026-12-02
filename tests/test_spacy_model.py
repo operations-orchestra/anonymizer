@@ -52,3 +52,32 @@ def test_the_pipeline_is_loaded_once_when_built(monkeypatch):
 def test_a_pipeline_that_does_not_load_stops_start_up():
     with pytest.raises(ModelLoadError, match="no_such_pipeline"):
         SpacyModel("no_such_pipeline")
+
+
+# --- box 3: PERSON entities become Span(kind="name", reason="model"); jargon is dropped (Q35, Q39) ---
+
+def test_a_person_becomes_a_model_name_span(sm):
+    text = "The shifter called Bartholomew Quince about the trip."
+    assert sm.find(text, ()) == [Span(19, 37, "Bartholomew Quince", "name", "model")]
+
+
+def test_only_people_are_returned(sm):
+    # spaCy tags HCAL and HV as ORG and HBP02 as GPE here; only the person is kept (Q35)
+    spans = sm.find("Called Sienna Varga about HV trips in HBP02.", ())
+    assert [(s.text, s.kind, s.reason, s.person_ids) for s in spans] == [("Sienna Varga", "name", "model", ())]
+
+
+def test_a_jargon_term_tagged_as_a_person_is_dropped(sm):
+    # spaCy tags "Pixel" as PERSON in this sentence; Pixel is in jargon.txt (Q39)
+    assert sm.find("Pixel restarted the crate.", ()) == []
+
+
+def test_jargon_is_compared_as_written(sm):
+    # OSCAR (the simulation) is in jargon.txt; Oscar the person is not dropped with it
+    assert [s.text for s in sm.find("Oscar says the PLT is fine.", ())] == ["Oscar"]
+
+
+def test_spans_fit_the_text_they_were_found_in(sm):
+    text = "Handed over to [HCAL DOC]; Bartholomew Quince will check HBP02 tonight."
+    for s in sm.find(text, ()):
+        assert text[s.start:s.end] == s.text

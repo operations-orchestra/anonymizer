@@ -12,7 +12,7 @@ from pathlib import Path
 
 from anonymizer.normalise import normalise
 
-__all__ = ["COMMON_EN", "JARGON", "common_words", "load_word_lists"]
+__all__ = ["COMMON_EN", "JARGON", "common_words", "jargon_terms", "load_word_lists"]
 
 DATA = Path(__file__).resolve().parent / "data"
 JARGON = DATA / "jargon.txt"
@@ -34,3 +34,11 @@ def load_word_lists(*paths: Path) -> frozenset[str]:
 def common_words() -> frozenset[str]:
     """The tracked jargon and English lists, loaded once."""
     return load_word_lists(JARGON, COMMON_EN)
+
+
+@lru_cache(maxsize=1)
+def jargon_terms() -> frozenset[str]:
+    """The entries of ``jargon.txt`` as written, not folded: Pass 2 compares a model's span with
+    them case-sensitively (dev-plan Q39), so OSCAR the simulation does not hide Oscar the person."""
+    terms = (line.split("#", 1)[0].strip() for line in JARGON.read_text(encoding="utf-8").splitlines())
+    return frozenset(t for t in terms if t)
