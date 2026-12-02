@@ -318,3 +318,99 @@ def test_a_common_word_name_at_every_sentence_start_is_left_to_pass_2():
     r = alone(WILL_W, text)
     assert r.text == text and r.replaced == ()
     assert [(h.text, h.reason) for h in r.hints] == [("Will", "common-word"), ("Will", "common-word")]
+
+
+# --- step 16, box 1: model spans are clipped to the text outside Pass 1's tokens (Q38) ---------
+
+def test_token_stretches_index_the_rewritten_text(on_shift):
+    from anonymizer.replace import pass1_edits, token_stretches
+    text = "Jane Doe's run, then Li Hua Yu."
+    r = run(text, on_shift)
+    stretches = token_stretches(pass1_edits(text, r.replaced, ROLES))
+    assert [r.text[a:b] for a, b in stretches] == ["[HCAL DOC]'s", "[DQM shifter]"]
+
+
+def run_with_tokens(text, vs, roles=ROLES):
+    from anonymizer.replace import pass1_edits, token_stretches
+    r = run(text, vs, roles=roles)
+    return r, token_stretches(pass1_edits(text, r.replaced, roles))
+
+
+def test_a_span_over_a_token_is_cut_back_to_the_text_outside_it(directory):
+    # Mark is not on shift; Pieter van der Berg is the shift leader.
+    r, tokens = run_with_tokens("Mark Pieter van der Berg called.", variants([directory.get(PIETER)], NO_WORDS))
+    assert r.text == "Mark [Shift leader] called."
+    text, applied = pass2(r, [model_span(r.text, "Mark [Shift leader]")], ROLES, tokens)
+    assert text == "[person] [Shift leader] called."
+    assert [s.text for s in applied] == ["Mark"]
+
+
+def test_a_span_inside_a_token_is_dropped(on_shift):
+    r, tokens = run_with_tokens("Jane Doe called.", on_shift)
+    text, applied = pass2(r, [model_span(r.text, "HCAL DOC")], ROLES, tokens)
+    assert (text, applied) == ("[HCAL DOC] called.", ())
+
+
+def test_a_span_covering_a_token_keeps_both_sides(on_shift):
+    r, tokens = run_with_tokens("Ola Jane Doe Nordmann called.", on_shift)
+    assert r.text == "Ola [HCAL DOC] Nordmann called."
+    text, applied = pass2(r, [model_span(r.text, "Ola [HCAL DOC] Nordmann")], ROLES, tokens)
+    assert text == "[person] [HCAL DOC] [person] called."
+    assert [s.text for s in applied] == ["Ola", "Nordmann"]
+
+
+def test_a_span_with_only_punctuation_outside_the_token_is_dropped(on_shift):
+    r, tokens = run_with_tokens("(Jane Doe) called.", on_shift)
+    text, applied = pass2(r, [model_span(r.text, "([HCAL DOC])")], ROLES, tokens)
+    assert (text, applied) == ("([HCAL DOC]) called.", ())
+
+
+def test_a_span_clear_of_every_token_is_kept_as_found(on_shift):
+    r, tokens = run_with_tokens("Jane Doe asked Mr. H. about it.", on_shift)
+    text, applied = pass2(r, [model_span(r.text, "Mr. H.")], ROLES, tokens)
+    assert text == "[HCAL DOC] asked [person] about it."
+    assert [s.text for s in applied] == ["Mr. H."]
+
+
+# --- step 16, box 2: a hint is resolved only where a model span overlaps it (Q36, Q37) ---------
+
+MARK_HINT = "The tracker tripped. Mark the run bad."   # Mark at a sentence start: a hint
+
+
+@pytest.fixture
+def mark_hint(directory):
+    words = frozenset({"mark"})
+    r = run(MARK_HINT, variants([directory.get(i) for i in ROLES], words), words)
+    assert [(h.text, h.person_ids) for h in r.hints] == [("Mark", (MARK,))]
+    return r
+
+
+def test_a_span_over_a_hint_takes_its_person_and_role(mark_hint):
+    r = mark_hint
+    text, applied = pass2(r, [model_span(r.text, "Mark")], ROLES)
+    assert text == "The tracker tripped. [Tracker DOC] the run bad."
+    assert applied[0].person_ids == (MARK,)
+
+
+def test_a_span_over_part_of_a_hint_covers_the_whole_hint(mark_hint):
+    r = mark_hint
+    text, applied = pass2(r, [model_span(r.text, "Mar")], ROLES)
+    assert text == "The tracker tripped. [Tracker DOC] the run bad."
+    assert [s.text for s in applied] == ["Mark"]
+
+
+def test_a_hint_no_span_overlaps_is_left_alone(mark_hint):
+    r = mark_hint
+    text, applied = pass2(r, [model_span(r.text, "tracker")], ROLES)
+    assert text == "The [person] tripped. Mark the run bad."
+    assert applied[0].person_ids == ()
+
+
+def test_a_span_over_hints_of_two_people_gets_their_shared_roles():
+    from anonymizer.types import Pass1Result
+    text = "Ask Mo Li today."
+    hints = (Span(4, 6, "Mo", "name", "short", (MOHAMMAD,)), Span(7, 9, "Li", "name", "short", (LI_HUA,)))
+    r = Pass1Result(text, (), hints)
+    out, applied = pass2(r, [model_span(text, "Mo Li")], ROLES)
+    assert out == "Ask [DQM shifter] today."
+    assert applied[0].person_ids == (LI_HUA, MOHAMMAD)
