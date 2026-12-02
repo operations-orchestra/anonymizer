@@ -29,8 +29,10 @@ Every e-mail address is replaced (Q5): a known address keeps its owner (``exact`
 has none (``pattern``). Nothing inside an address is matched apart from it.
 
 Overlapping candidates are resolved by the longest match, then the leftmost (Q7). A loser
-that is not wholly inside a winner becomes a hint (``overlap``) for Pass 2. Hints never cover a
-replaced span: a hint within one is dropped.
+that is not wholly inside a winner becomes a hint (``overlap``) for Pass 2. Hints never overlap
+a replaced span: each keeps only its words outside every replaced span ("L. Yu" losing to
+"Yu Marsh" leaves the hint "L"), and a hint with nothing left is dropped. So a hint is always
+text that survives Pass 1 unchanged.
 
 Possessives stay outside the span: "Jane's" gives the span "Jane". ``possessive(text, span)``
 returns the suffix that follows it ('s, ’s, or a bare ' after a final s), so that step 8 can
@@ -176,7 +178,7 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind != "email" else s
                 for s in replaced]
     hints = [h for h in spans if h.reason in _HINTS] + losers
-    hints = [h for h in hints if not any(_covers(o, h) for o in replaced)]
+    hints = [piece for h in hints for piece in _outside(text, h, replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
 
 
@@ -192,6 +194,24 @@ def _merge(text: str, spans: tuple[Span, ...]) -> list[Span]:
             out[-1] = Span(prev.start, s.end, text[prev.start:s.end], "name", reason, shared)
         else:
             out.append(s)
+    return out
+
+
+def _outside(text: str, hint: Span, replaced: list[Span]) -> list[Span]:
+    """The pieces of ``hint`` outside every replaced span, trimmed to letters and digits at both
+    ends; pieces with no letter or digit are dropped."""
+    pieces = [(hint.start, hint.end)]
+    for r in replaced:
+        pieces = [p for a, b in pieces
+                  for p in ((a, min(b, r.start)), (max(a, r.end), b)) if p[0] < p[1]]
+    out = []
+    for a, b in pieces:
+        while a < b and not text[a].isalnum():
+            a += 1
+        while b > a and not text[b - 1].isalnum():
+            b -= 1
+        if a < b:
+            out.append(replace(hint, start=a, end=b, text=text[a:b]))
     return out
 
 
