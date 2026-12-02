@@ -28,13 +28,18 @@ EXAMPLE = {
 
 @dataclass(frozen=True)
 class Anonymized:
-    """A raw record with every personal identifier replaced or removed."""
+    """A raw record with every personal identifier replaced or removed.
 
-    record: RawRecord                  # author set to None, text rewritten
-    author_role: Optional[str]         # e.g. "HCAL DOC"; None when no role is known
-    replaced: int                      # identifiers replaced by a role
-    removed: int                       # identifiers removed, no role known
-    found_by_model: int                # of those, how many only the second pass found
+    In ``text`` and in every string value of ``fields``, a person on shift becomes ``[<role>]``
+    (several roles joined with ``/``, e.g. ``[DQM shifter/DCS shifter]``), anyone else becomes
+    ``[person]``, and any e-mail address becomes ``[email]``. The counters count those tokens.
+    """
+
+    record: RawRecord                  # author set to None; text and fields rewritten
+    author_role: Optional[str]         # the author's roles at t_recorded, joined with "/"; None if not on shift
+    replaced: int                      # role tokens written, [<role>]
+    removed: int                       # [person] and [email] tokens written
+    found_by_model: int                # of all tokens, those only Pass 2 found; 0 until Pass 2 exists
 
 
 class Anonymizer(Protocol):

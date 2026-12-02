@@ -1,5 +1,7 @@
 """Step 1 (Types): the shared types of Pass 1 and the Anonymized counters (Q8, Q10)."""
+import ast
 import dataclasses
+import inspect
 
 import pytest
 
@@ -91,3 +93,29 @@ def test_pass1_result_rejects_non_spans():
 
 def test_types_are_exported_from_the_package():
     assert anonymizer.Span is Span and anonymizer.Pass1Result is Pass1Result
+
+
+# --- Anonymized counters (Q10) -----------------------------------------------------------
+
+
+
+def _field_notes() -> dict[str, str]:
+    """The trailing comment of each Anonymized field: the note the example-device viewer shows."""
+    src = inspect.getsource(anonymizer)
+    lines = src.splitlines()
+    cls = next(n for n in ast.parse(src).body if isinstance(n, ast.ClassDef) and n.name == "Anonymized")
+    return {st.target.id: lines[st.lineno - 1].split("#", 1)[1].strip()
+            for st in cls.body if isinstance(st, ast.AnnAssign)}
+
+
+def test_anonymized_counter_notes_follow_q10():
+    notes = _field_notes()
+    assert "role token" in notes["replaced"]
+    assert "[person]" in notes["removed"] and "[email]" in notes["removed"]
+    assert "0 until Pass 2" in notes["found_by_model"]
+
+
+def test_anonymized_docstring_names_the_tokens():
+    doc = inspect.getdoc(anonymizer.Anonymized)
+    for token in ("[<role>]", "[person]", "[email]"):
+        assert token in doc
