@@ -16,10 +16,18 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass
 
-__all__ = ["Normalised", "normalise", "variant_forms"]
+__all__ = ["PARTICLES", "Normalised", "normalise", "particle_forms", "variant_forms"]
 
 # German transliterations, written as the extra variant forms of a name (Müller → Mueller).
 _TRANSLITERATIONS = {"ü": "ue", "ö": "oe", "ä": "ae", "ß": "ss"}
+
+# Name particles, folded: optional at the start of a family name (van der Berg = Berg). Multi-word
+# particles (van der, de la) are runs of these words.
+PARTICLES = frozenset({
+    "al", "el", "bin", "bint", "ibn", "ben",
+    "van", "von", "der", "den", "de", "del", "della", "di", "da", "das", "dos", "du", "des",
+    "la", "las", "los", "le", "ter", "ten", "zu", "zum", "zur",
+})
 
 # Hyphens folded to a space, like white space (hyphen-minus, hyphen, non-breaking hyphen,
 # figure dash, en dash, small and full-width hyphen-minus).
@@ -96,3 +104,22 @@ def variant_forms(name: str) -> frozenset[str]:
     lowered = unicodedata.normalize("NFC", name).casefold()
     transliterated = "".join(_TRANSLITERATIONS.get(c, c) for c in lowered)
     return frozenset({normalise(name).text, normalise(transliterated).text})
+
+
+def particle_forms(family: str) -> frozenset[str]:
+    """The folded forms of a family name, with and without its leading particles.
+
+    Every form from ``variant_forms`` is kept whole, and also without the run of particles it
+    starts with (van der Berg → berg, al-Rashid → rashid), unless nothing would be left. Meant
+    for family names only: a given name such as Al must not lose its first word.
+    """
+    forms: set[str] = set()
+    for form in variant_forms(family):
+        forms.add(form)
+        words = form.split(" ")
+        i = 0
+        while i < len(words) - 1 and words[i] in PARTICLES:
+            i += 1
+        if i:
+            forms.add(" ".join(words[i:]))
+    return frozenset(forms)

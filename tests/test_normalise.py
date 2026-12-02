@@ -4,7 +4,7 @@ Synthetic strings only.
 """
 import pytest
 
-from anonymizer.normalise import normalise, variant_forms
+from anonymizer.normalise import PARTICLES, normalise, particle_forms, variant_forms
 
 
 @pytest.mark.parametrize("raw, folded", [
@@ -102,3 +102,28 @@ def test_a_collapsed_run_maps_back_to_the_whole_run():
     assert n.to_original(0, 6) == (0, 8)               # "Li - Hua"
     s = n.text.index("mo")
     assert raw.__getitem__(slice(*n.to_original(s, s + 2))) == "Mo"
+
+
+# --- optional name particles -----------------------------------------------------------------
+
+@pytest.mark.parametrize("family, forms", [
+    ("van der Berg", {"van der berg", "berg"}),
+    ("Van Der Berg", {"van der berg", "berg"}),
+    ("van den Broek", {"van den broek", "broek"}),
+    ("von Stein", {"von stein", "stein"}),
+    ("de la Cruz", {"de la cruz", "cruz"}),
+    ("al-Rashid", {"al rashid", "rashid"}),
+    ("bin Salem", {"bin salem", "salem"}),
+    ("ibn Battuta", {"ibn battuta", "battuta"}),
+    ("von Müller", {"von muller", "von mueller", "muller", "mueller"}),
+    ("Vandenberg", {"vandenberg"}),                    # a particle only counts as a separate word
+    ("Berg", {"berg"}),
+    ("De", {"de"}),                                    # nothing left without it: kept whole
+])
+def test_particle_forms(family, forms):
+    assert particle_forms(family) == frozenset(forms)
+
+
+def test_the_particle_list_holds_the_plan_examples():
+    for p in ["van", "van der", "von", "de", "de la", "al", "bin", "ibn"]:
+        assert all(word in PARTICLES for word in p.split())
