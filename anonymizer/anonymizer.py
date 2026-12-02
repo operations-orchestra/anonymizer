@@ -12,6 +12,7 @@ Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[
 from __future__ import annotations
 
 import dataclasses
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Iterable, Mapping, Optional
 
@@ -48,17 +49,31 @@ class _Counts:
 
 
 class Pass1Anonymizer:
-    """Pass 1 (shift list and people directory) followed by Pass 2 (``model``, a stub by default)."""
+    """Pass 1 (shift list and people directory) followed by Pass 2 (``model``, a stub by default).
+
+    The variants of a crew are built once and kept, keyed by the frozenset of ids on shift, for
+    the ``cache_size`` crews used last: records arrive roughly in time order, so a few suffice.
+    """
 
     def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: Optional[SpanModel] = None,
-                 words: Optional[frozenset[str]] = None):
+                 words: Optional[frozenset[str]] = None, cache_size: int = 64):
         self.people = people
         self.shifts = shifts
         self.model = model if model is not None else StubModel()
         self.words = words if words is not None else common_words()
+        self._cache: OrderedDict[frozenset[int], tuple[Variant, ...]] = OrderedDict()
+        self._cache_size = max(1, cache_size)
 
     def _variants(self, ids: Iterable[int]) -> tuple[Variant, ...]:
-        return variants((self.people.get(i) for i in sorted(ids)), self.words)
+        key = frozenset(ids)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        vs = variants([self.people.get(i) for i in sorted(key)], self.words)
+        self._cache[key] = vs
+        if len(self._cache) > self._cache_size:
+            self._cache.popitem(last=False)
+        return vs
 
     def _rewrite(self, text: str, vs: tuple[Variant, ...], roles: Roles, counts: _Counts) -> str:
         if not text:

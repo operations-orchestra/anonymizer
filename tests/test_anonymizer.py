@@ -126,3 +126,36 @@ def test_pass2_failure_holds_the_record_back(directory, shifts):
     anon = Pass1Anonymizer(directory, shifts, model=BrokenModel())
     with pytest.raises(Pass2Unavailable):
         anon.anonymize(record("Jane Doe paged."))
+
+
+# --- box 2: variants built once per set of people on shift ---
+
+@pytest.fixture
+def builds(monkeypatch):
+    import anonymizer.anonymizer as facade
+    calls = []
+    real = facade.variants
+
+    def counting(people, words=None):
+        people = list(people)
+        calls.append(frozenset(p.id for p in people))
+        return real(people, words)
+
+    monkeypatch.setattr(facade, "variants", counting)
+    return calls
+
+
+def test_variants_are_built_once_per_crew(anon, builds):
+    anon.anonymize(record("Jane Doe paged."))
+    anon.anonymize(record("Li Hua Yu paged.", native_id="2"))
+    assert len(builds) == 1
+    anon.anonymize(record("Mark Ellis paged.", t_event=EVENING, t_recorded=EVENING))
+    anon.anonymize(record("Jane Doe again.", native_id="3"))
+    assert builds == [frozenset({123456, 234567}), frozenset({345678, 567890})]
+
+
+def test_the_cache_is_bounded(directory, shifts, builds):
+    anon = Pass1Anonymizer(directory, shifts, cache_size=1)
+    for t in (MORNING, EVENING, MORNING):
+        anon.anonymize(record("x", t_event=t, t_recorded=t))
+    assert len(builds) == 3
