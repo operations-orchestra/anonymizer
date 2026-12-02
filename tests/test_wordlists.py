@@ -4,6 +4,9 @@ The lists hold no names of people. The loader tests write their own synthetic li
 """
 from pathlib import Path
 
+from anonymizer.normalise import normalise
+from anonymizer.wordlists import COMMON_EN, JARGON, common_words, load_word_lists
+
 DATA = Path(__file__).resolve().parents[1] / "anonymizer" / "data"
 
 
@@ -40,3 +43,28 @@ def test_common_en_holds_lower_case_words_only():
 def test_common_en_has_the_words_that_are_also_given_names():
     entries = set(_entries(DATA / "common_en.txt"))
     assert {"mark", "will", "hope", "grant", "rose", "bill", "frank", "grace"} <= entries
+
+
+def test_loader_returns_one_frozenset_of_normalised_forms(tmp_path):
+    jargon = tmp_path / "jargon.txt"
+    jargon.write_text("# a comment\n\nHCAL\nDOC  # trailing comment\nLi-Hua\n", encoding="utf-8")
+    english = tmp_path / "english.txt"
+    english.write_text("café\nmark\nstraße\n   \n", encoding="utf-8")
+    words = load_word_lists(jargon, english)
+    assert isinstance(words, frozenset)
+    assert words == {"hcal", "doc", "li hua", "cafe", "mark", "strasse"}
+
+
+def test_loader_skips_entries_that_fold_to_nothing(tmp_path):
+    path = tmp_path / "words.txt"
+    path.write_text("\u00ad\nrun\n", encoding="utf-8")
+    assert load_word_lists(path) == {"run"}
+
+
+def test_default_lists_are_the_tracked_files():
+    assert JARGON == DATA / "jargon.txt" and COMMON_EN == DATA / "common_en.txt"
+    words = common_words()
+    assert words == load_word_lists(JARGON, COMMON_EN)
+    assert {"hcal", "he", "doc", "mark", "cafe"} <= words
+    assert all(normalise(word).text == word for word in words)
+    assert common_words() is words
