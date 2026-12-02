@@ -18,7 +18,9 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass
 
-__all__ = ["PARTICLES", "Normalised", "normalise", "particle_forms", "variant_forms"]
+__all__ = [
+    "JOINERS", "PARTICLES", "Normalised", "family_parts", "normalise", "particle_forms", "variant_forms",
+]
 
 # German transliterations, written as the extra variant forms of a name (Müller → Mueller).
 _TRANSLITERATIONS = {"ü": "ue", "ö": "oe", "ä": "ae", "ß": "ss"}
@@ -30,6 +32,9 @@ PARTICLES = frozenset({
     "van", "von", "der", "den", "de", "del", "della", "di", "da", "das", "dos", "du", "des",
     "la", "las", "los", "le", "ter", "ten", "zu", "zum", "zur",
 })
+
+# Words that join two family names (Ortega y Gasset, Silva e Santos, Puig i Cadafalch).
+JOINERS = frozenset({"y", "e", "i"})
 
 # Hyphens folded to a space, like white space (hyphen-minus, hyphen, non-breaking hyphen,
 # figure dash, en dash, small and full-width hyphen-minus).
@@ -141,3 +146,19 @@ def particle_forms(family: str) -> frozenset[str]:
         if i:
             forms.add(" ".join(words[i:]))
     return frozenset(forms)
+
+
+def family_parts(family: str) -> frozenset[str]:
+    """The single family names inside a compound one, folded: Espinoza García → espinoza, garcia.
+
+    Spanish and Portuguese names carry two family names, but a log usually writes only one
+    (Espinoza, or Santos). Each form from ``variant_forms`` is split on spaces (hyphens fold to
+    spaces), and particles and joining words are dropped wherever they stand: Silva dos Santos →
+    silva, santos; Ortega y Gasset → ortega, gasset. A simple name gives itself. A form with
+    nothing left (De) is kept whole. Meant for family names only.
+    """
+    parts: set[str] = set()
+    for form in variant_forms(family):
+        words = [w for w in form.split(" ") if w and w not in PARTICLES and w not in JOINERS]
+        parts.update(words or [form])
+    return frozenset(parts)

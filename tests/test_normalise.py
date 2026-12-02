@@ -6,7 +6,9 @@ import unicodedata
 
 import pytest
 
-from anonymizer.normalise import PARTICLES, normalise, particle_forms, variant_forms
+from anonymizer.normalise import (
+    JOINERS, PARTICLES, family_parts, normalise, particle_forms, variant_forms,
+)
 
 
 @pytest.mark.parametrize("raw, folded", [
@@ -129,6 +131,33 @@ def test_particle_forms(family, forms):
 def test_the_particle_list_holds_the_plan_examples():
     for p in ["van", "van der", "von", "de", "de la", "al", "bin", "ibn"]:
         assert all(word in PARTICLES for word in p.split())
+
+
+
+# --- the parts of a compound family name -----------------------------------------------------
+
+@pytest.mark.parametrize("family, parts", [
+    ("Espinoza", {"espinoza"}),
+    ("Espinoza García", {"espinoza", "garcia"}),               # Spanish: paternal, maternal
+    ("Pérez-Reverte", {"perez", "reverte"}),
+    ("Ortega y Gasset", {"ortega", "gasset"}),                 # joined with y
+    ("Silva e Santos", {"silva", "santos"}),                   # Portuguese e
+    ("Puig i Cadafalch", {"puig", "cadafalch"}),               # Catalan i
+    ("da Silva Santos", {"silva", "santos"}),
+    ("Silva dos Santos", {"silva", "santos"}),                 # a particle inside the name
+    ("de la Peña Ruiz", {"pena", "ruiz"}),
+    ("van der Berg", {"berg"}),
+    ("Müller-Lüdenscheidt", {"muller", "mueller", "ludenscheidt", "luedenscheidt"}),
+    ("De", {"de"}),                                            # nothing left: kept whole
+])
+def test_family_parts(family, parts):
+    assert family_parts(family) == frozenset(parts)
+
+
+def test_joiners_are_not_particles():
+    # y, e, i join two family names; they never start one, so particle_forms keeps them.
+    assert JOINERS == frozenset({"y", "e", "i"})
+    assert not JOINERS & PARTICLES
 
 
 # --- round trip of the offsets ---------------------------------------------------------------
