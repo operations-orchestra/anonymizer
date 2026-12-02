@@ -29,6 +29,10 @@ Every e-mail address is replaced (Q5): a known address keeps its owner (``exact`
 has none (``pattern``). Nothing inside an address is matched apart from it.
 
 Hints never cover a replaced span: a hint within one is dropped.
+
+Possessives stay outside the span: "Jane's" gives the span "Jane". ``possessive(text, span)``
+returns the suffix that follows it ('s, ’s, or a bare ' after a final s), so that step 8 can
+write ``[role]'s`` in every case.
 """
 from __future__ import annotations
 
@@ -44,7 +48,7 @@ from anonymizer.types import Span
 from anonymizer.variants import Variant
 from anonymizer.wordlists import common_words
 
-__all__ = ["Matches", "match"]
+__all__ = ["Matches", "match", "possessive"]
 
 
 @dataclass(frozen=True)
@@ -205,3 +209,19 @@ def _covers(o: Span, s: Span) -> bool:
 def _inside(s: Span, o: Span) -> bool:
     """``s`` lies within ``o`` and is shorter."""
     return o.start <= s.start and s.end <= o.end and s.end - s.start < o.end - o.start
+
+
+_APOSTROPHES = ("'", "’")
+
+
+def possessive(text: str, span: Span) -> str:
+    """The possessive suffix right after ``span`` in ``text``: 's, ’s, a bare ' after a final s,
+    or "". A bare ' that closes a quote opened right before the span ('Ellis') is not one."""
+    after = text[span.end:span.end + 3]
+    for a in _APOSTROPHES:
+        if after[:2] in (a + "s", a + "S") and not (after[2:3].isalnum()):
+            return after[:2]
+        if after[:1] == a and span.text[-1:] in ("s", "S") and not after[1:2].isalnum() \
+                and text[span.start - 1:span.start] not in _APOSTROPHES:
+            return a
+    return ""

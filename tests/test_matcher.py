@@ -6,7 +6,7 @@ Every span indexes the original text; ``Matches.replaced`` and ``Matches.hints``
 """
 import pytest
 
-from anonymizer.matcher import Matches, match
+from anonymizer.matcher import Matches, match, possessive
 from anonymizer.people import Person, YamlPeopleDirectory
 from anonymizer.variants import variants
 
@@ -245,3 +245,23 @@ def test_names_and_logins_inside_an_address_are_not_matched_apart(on_shift):
     m = match("<lihua.yu@example.org>, <mark.ellis@example.org>", on_shift, NO_WORDS)
     assert [s.kind for s in m.replaced] == ["email", "email"]
     assert m.hints == ()
+
+
+# --- box 7: possessives: 's, ’s, and a bare ' after s ---------------------------------------
+
+@pytest.mark.parametrize("text, name, suffix", [
+    ("Jane's shift ended.", "Jane", "'s"),
+    ("Jane’s shift ended.", "Jane", "’s"),
+    ("Mark Ellis' shift ended.", "Mark Ellis", "'"),
+    ("Yu's plots", "Yu", "'s"),
+    ("Mohamed's plots", "Mohamed", "'s"),           # a fuzzy hit
+    ("Haddad's.", "Haddad", "'s"),
+    ("Jane Doe called.", "Jane Doe", ""),
+    ("Jane' is not a possessive", "Jane", ""),      # a bare ' only after s
+    ("he said 'Ellis' twice", "Ellis", ""),          # a quoted name, not a possessive
+])
+def test_the_span_stops_before_the_possessive_suffix(on_shift, text, name, suffix):
+    m = match(text, on_shift, NO_WORDS)
+    (span,) = m.replaced
+    assert span.text == name
+    assert possessive(text, span) == suffix
