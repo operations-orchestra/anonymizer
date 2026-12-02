@@ -13,6 +13,7 @@ from adapters.base import RawRecord
 import anonymizer
 from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.matcher import Matches
+from anonymizer.model import StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.replace import pass1, pass2
 from anonymizer.shiftlist import ShiftList
@@ -155,8 +156,8 @@ def test_an_unknown_country_stops_start_up():
 
 
 def test_the_anonymizer_takes_the_countries_as_a_setting(directory, shifts):
-    assert Pass1Anonymizer(directory, shifts).anonymize(record(FRENCH)).record.text == FRENCH
-    anon = Pass1Anonymizer(directory, shifts, phone_countries=("CH", "FR"))
+    assert Pass1Anonymizer(directory, shifts, StubModel()).anonymize(record(FRENCH)).record.text == FRENCH
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), phone_countries=("CH", "FR"))
     a = anon.anonymize(record(FRENCH))
     assert a.record.text == "Ask the DOC at [phone]."
     assert a.removed == 1
@@ -211,7 +212,7 @@ def test_run_and_fill_numbers_and_timestamps_are_left_alone(text):
 
 
 def test_a_phone_number_inside_fields(directory, shifts):
-    a = Pass1Anonymizer(directory, shifts).anonymize(
+    a = Pass1Anonymizer(directory, shifts, StubModel()).anonymize(
         record("ok", fields={"contact": ["Jane Doe, +41 22 555 12 34", {"ext": "tel 71234"}], "run": 386451}))
     assert a.record.fields == {"contact": ["[DQM shifter/DCS shifter], [phone]", {"ext": "tel [phone]"}],
                                "run": 386451}
@@ -219,6 +220,6 @@ def test_a_phone_number_inside_fields(directory, shifts):
 
 
 def test_a_phone_number_next_to_an_address_and_a_possessive(directory, shifts):
-    a = Pass1Anonymizer(directory, shifts).anonymize(
+    a = Pass1Anonymizer(directory, shifts, StubModel()).anonymize(
         record("cc jdoe@example.org or +41 22 555 12 34; Jane's mobile 161234."))
     assert a.record.text == "cc [email] or [phone]; [DQM shifter/DCS shifter]'s mobile [phone]."

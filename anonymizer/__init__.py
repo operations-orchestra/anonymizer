@@ -44,7 +44,7 @@ class Anonymized:
     author_role: Optional[str]         # the author's roles at t_recorded, joined with "/"; None if not on shift
     replaced: int                      # role tokens written, [<role>]
     removed: int                       # [person], [email] and [phone] tokens written
-    found_by_model: int                # of all tokens, those only Pass 2 found; 0 until Pass 2 exists
+    found_by_model: int                # of all tokens, those only Pass 2 found; 0 with StubModel
 
 
 class Anonymizer(Protocol):

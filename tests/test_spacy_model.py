@@ -81,3 +81,49 @@ def test_spans_fit_the_text_they_were_found_in(sm):
     text = "Handed over to [HCAL DOC]; Bartholomew Quince will check HBP02 tonight."
     for s in sm.find(text, ()):
         assert text[s.start:s.end] == s.text
+
+
+# --- box 4: the anonymizer takes the model as a setting; StubModel stays for tests ---
+
+from datetime import datetime                                     # noqa: E402
+from zoneinfo import ZoneInfo                                     # noqa: E402
+
+from adapters.base import RawRecord                               # noqa: E402
+
+from anonymizer.anonymizer import Pass1Anonymizer                 # noqa: E402
+from anonymizer.model import StubModel                            # noqa: E402
+from anonymizer.people import YamlPeopleDirectory                 # noqa: E402
+from anonymizer.shiftlist import ShiftList                        # noqa: E402
+
+ONCALL_GAP = int(datetime(2040, 3, 15, 12, 0, tzinfo=ZoneInfo("Europe/Zurich")).timestamp())   # nobody on shift or call
+
+
+@pytest.fixture(scope="module")
+def directory(fixture_path):
+    return YamlPeopleDirectory(fixture_path("people.example.yaml"), fixture_path("people.overlay.example.yaml"))
+
+
+@pytest.fixture(scope="module")
+def shifts(directory, fixture_path):
+    return ShiftList.load(directory, fixture_path("shiftlist.example"), fixture_path("oncall.example"))
+
+
+def record(text: str) -> RawRecord:
+    return RawRecord(source="elog", native_id="1", t_event=ONCALL_GAP, t_recorded=ONCALL_GAP, author=None, text=text,
+                     fields={})
+
+
+def test_the_model_is_a_required_setting(directory, shifts):
+    with pytest.raises(TypeError, match="model"):
+        Pass1Anonymizer(directory, shifts)
+
+
+def test_the_anonymizer_uses_the_model_it_is_given(directory, shifts, sm):
+    a = Pass1Anonymizer(directory, shifts, model=sm).anonymize(record("The shifter called Bartholomew Quince about the trip."))
+    assert a.record.text == "The shifter called [person] about the trip."
+    assert (a.removed, a.found_by_model) == (1, 1)
+
+
+def test_the_stub_still_finds_nothing(directory, shifts):
+    text = "The shifter called Bartholomew Quince about the trip."
+    assert Pass1Anonymizer(directory, shifts, model=StubModel()).anonymize(record(text)).record.text == text
