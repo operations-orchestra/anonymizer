@@ -109,3 +109,18 @@ def test_the_health_check_can_be_skipped(llama):
 def test_a_hosted_endpoint_is_refused():
     with pytest.raises(EndpointRefused):
         LlamaSpanModel("https://api.example.com", check=False)
+
+
+# --- box 2: the jargon and digit filters apply --------------------------------------------
+
+def test_jargon_is_dropped_by_the_finder(llama):
+    server = llama(answer='["Smith", "DQM"]')
+    spans = LlamaSpanModel(server.url, check=False, jargon={"DQM"}).find("Smith checked the DQM plots.", [])
+    assert [s.text for s in spans] == ["Smith"]
+
+
+def test_digits_and_detector_names_are_dropped_in_pass2(llama):
+    server = llama(answer='["Smith", "HBP02", "LV-HB"]')
+    text = "Smith checked HBP02 and LV-HB."
+    found = run_pass2(LlamaSpanModel(server.url, check=False, jargon=()), Pass1Result(text, (), ()))
+    assert [s.text for s in found] == ["Smith"]

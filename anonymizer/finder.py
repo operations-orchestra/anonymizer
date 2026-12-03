@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Iterable, Sequence
+from typing import Iterable, Optional, Sequence
 
 from .llama import LlamaClient, LlamaError
 from .model import ModelLoadError
 from .types import Span
+from .wordlists import jargon_terms
 
 FINDER_SYSTEM_PROMPT = (
     "You read one entry from the shift log of a particle-physics experiment. Names already known "
@@ -77,7 +78,8 @@ class LlamaSpanModel:
     The request goes through ``llama.LlamaClient``, shared with ``LlamaReferee``: ``url`` must pass
     ``check_endpoint(url, allow)``; temperature 0, ``seed``, ``FINDER_GRAMMAR``, Qwen3's thinking
     off; each request waits ``timeout`` seconds and is tried ``retries`` more times. ``model`` is
-    only a label. Any failure, or an answer that is not a JSON list of names, raises
+    only a label. A span whose text is a ``jargon.txt`` entry, as written, is dropped (Q39), as in
+    ``SpacyModel``; ``run_pass2`` drops spans with a digit or a detector name. Any failure, or an answer that is not a JSON list of names, raises
     ``FinderError``, and ``run_pass2`` holds the record back (Q16).
 
     With ``check`` (the default), building it is the start-up health check: ``/health`` must say
@@ -86,9 +88,11 @@ class LlamaSpanModel:
     """
 
     def __init__(self, url: str, allow: Iterable[str] = (), *, timeout: float = 10.0, retries: int = 1,
-                 seed: int = 0, model: str = "local", max_tokens: int = 256, check: bool = True):
+                 seed: int = 0, model: str = "local", max_tokens: int = 256, check: bool = True,
+                 jargon: Optional[Iterable[str]] = None):
         self.client = LlamaClient(url, allow, timeout=timeout, retries=retries, seed=seed, model=model)
         self.max_tokens = max_tokens
+        self.jargon = jargon_terms() if jargon is None else frozenset(jargon)
         self.missing: list[str] = []   # names the last ``find`` dropped: not in its text
         if check:
             self.health()
@@ -128,7 +132,7 @@ class LlamaSpanModel:
 
     def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
         spans, self.missing = locate_names(text, self.names(text))
-        return spans
+        return [s for s in spans if s.text not in self.jargon]
 
 
 # The step 22 probe's name for it, kept for scripts written then.
