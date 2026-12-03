@@ -230,10 +230,11 @@ def toy_inputs(toy_set: os.PathLike | str, people: os.PathLike | str,
 
 def collect_tests(out: os.PathLike | str, tests: Optional[os.PathLike | str] = None) -> int:
     """Run the test suite with ``bench_capture`` in a fresh process, writing every text it runs
-    through Pass 1 to ``out``. Returns pytest's exit code."""
+    through Pass 1 to ``out``. Returns pytest's exit code. ``test_bench.py`` is left out: it runs
+    the slides and the probe sets, which are input sets of their own."""
     tests = Path(tests) if tests else Path(__file__).resolve().parents[1] / "tests"
     cmd = [sys.executable, "-m", "pytest", str(tests), "-q", "-p", "no:cacheprovider",
-           "-p", "anonymizer.bench_capture", f"--bench-capture={out}"]
+           "--ignore", str(tests / "test_bench.py"), "-p", "anonymizer.bench_capture", f"--bench-capture={out}"]
     return subprocess.run(cmd, check=False).returncode
 
 
