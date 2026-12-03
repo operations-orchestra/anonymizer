@@ -150,7 +150,7 @@ def parse_referee(spec: str, allow: Iterable[str] = ()) -> tuple[str, HintRefere
         if not (label and eq and url):
             raise ValueError(f"referee {spec!r}: give llm:<label>=<url>")
         try:
-            return f"llm:{label}", LlamaReferee(url, allow, model=label)
+            return f"llm:{label}", LlamaReferee(url, allow, model=label, check=False)
         except EndpointRefused as e:
             raise ValueError(f"referee {spec!r}: {e}") from e
     raise ValueError(f"referee {spec!r}: give fixed:person, fixed:word, tags:<pipeline> or llm:<label>=<url>")

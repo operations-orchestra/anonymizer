@@ -83,6 +83,11 @@ SYSTEM_PROMPT = ("You read one sentence from a shift log of a particle-physics e
                  "Answer with exactly one word: person or word.")
 GRAMMAR = 'root ::= "person" | "word"'
 
+# The start-up health check's question: synthetic, so no record's text is sent before it is needed.
+HEALTH_TEXT = "Asked Jane Doe about the plots."
+HEALTH_HINT = Span(6, 10, "Jane", "name", "common-word")
+HEALTH_CANDIDATE = "Jane Doe"
+
 
 def mark_hint(text: str, hint: Span) -> str:
     """``text`` with ``hint`` wrapped in ``[[ ]]``, so the question names one occurrence."""
@@ -95,12 +100,37 @@ class LlamaReferee:
     ``url`` must pass ``check_endpoint(url, allow)``: raw text goes only to this machine or the
     experiment's network. Answers are deterministic (temperature 0, ``seed``) and constrained by
     ``GRAMMAR``; Qwen3's thinking is turned off through the chat template. ``model`` is only a label.
+
+    Each request waits ``timeout`` seconds at most, and a request that fails (no connection, a
+    timeout, an HTTP error, a reply that is not a chat completion) is tried ``retries`` more
+    times; an answer outside person/word is not retried, since the same question gets the same
+    answer. With ``check`` (the default), building it is the start-up health check: the server's
+    ``/health`` must say ``ok`` and the model must answer one synthetic question with person or
+    word, or ``ModelLoadError`` stops start-up (as Q41 for the span finder).
     """
 
-    def __init__(self, url: str, allow: Iterable[str] = (), *, timeout: float = 60.0, seed: int = 0,
-                 model: str = "local"):
+    def __init__(self, url: str, allow: Iterable[str] = (), *, timeout: float = 10.0, retries: int = 1,
+                 seed: int = 0, model: str = "local", check: bool = True):
         self.url = check_endpoint(url, allow).rstrip("/")
-        self.timeout, self.seed, self.model = timeout, seed, model
+        self.timeout, self.retries, self.seed, self.model = timeout, max(0, retries), seed, model
+        if check:
+            self.health()
+
+    def health(self) -> None:
+        """Raise ``ModelLoadError`` unless the server is up and the model answers person or word."""
+        try:
+            with urllib.request.urlopen(f"{self.url}/health", timeout=self.timeout) as resp:
+                status = json.load(resp).get("status")
+        except (urllib.error.URLError, OSError, ValueError, AttributeError) as e:
+            raise ModelLoadError(f"hint referee at {self.url} failed its health check ({type(e).__name__}): "
+                                 "Pass 2 cannot start") from e
+        if status != "ok":
+            raise ModelLoadError(f"hint referee at {self.url} is not ready: Pass 2 cannot start")
+        try:
+            self.judge(HEALTH_TEXT, HEALTH_HINT, HEALTH_CANDIDATE)
+        except RefereeError as e:
+            raise ModelLoadError(f"the model behind the hint referee at {self.url} did not answer: "
+                                 "Pass 2 cannot start") from e
 
     def request(self, text: str, hint: Span, candidate: str) -> dict:
         question = (f'Sentence: "{mark_hint(text, hint)}"\n'
@@ -116,20 +146,26 @@ class LlamaReferee:
             "chat_template_kwargs": {"enable_thinking": False},
         }
 
-    def judge(self, text: str, hint: Span, candidate: str) -> Verdict:
-        body = json.dumps(self.request(text, hint, candidate)).encode()
+    def _ask(self, body: bytes) -> Any:
         req = urllib.request.Request(f"{self.url}/v1/chat/completions", data=body,
                                      headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                answer = json.load(resp)["choices"][0]["message"]["content"]
-        except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as e:
-            raise RefereeError(f"hint referee at {self.url} failed ({type(e).__name__})") from e
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.load(resp)["choices"][0]["message"]["content"]
+
+    def judge(self, text: str, hint: Span, candidate: str) -> Verdict:
+        body = json.dumps(self.request(text, hint, candidate)).encode()
+        for attempt in range(self.retries + 1):
+            try:
+                answer = self._ask(body)
+                break
+            except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                if attempt == self.retries:
+                    raise RefereeError(f"hint referee at {self.url} failed ({type(e).__name__}) "
+                                       f"after {attempt + 1} attempt(s)") from e
         answer = answer.strip() if isinstance(answer, str) else answer
         if answer not in VERDICTS:
             raise RefereeError(f"hint referee at {self.url} answered outside person/word")
         return answer  # type: ignore[return-value]
-
 
 def run_referee(referee: HintReferee, text: str, hint: Span, candidate: str) -> Verdict:
     """``referee``'s verdict on ``hint``; raise ``Pass2Unavailable`` on any failure, or on an

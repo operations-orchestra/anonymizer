@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
 
-from anonymizer.model import EndpointRefused
+from anonymizer.model import EndpointRefused, ModelLoadError
 from anonymizer.referee import (FixedReferee, HintReferee, LlamaReferee, RefereeError, TagReferee,
                                 mark_hint)
 from anonymizer.types import Span
@@ -30,7 +31,7 @@ def hint(text: str, word: str, occurrence: int = 1) -> Span:
 def test_every_backend_is_a_hint_referee():
     assert isinstance(FixedReferee("person"), HintReferee)
     assert isinstance(TagReferee(nlp=lambda text: None), HintReferee)
-    assert isinstance(LlamaReferee("http://127.0.0.1:1"), HintReferee)
+    assert isinstance(LlamaReferee("http://127.0.0.1:1", check=False), HintReferee)
 
 
 @pytest.mark.parametrize("verdict", ["person", "word"])
@@ -97,16 +98,28 @@ class StubLlama:
     """A stub ``llama-server`` on 127.0.0.1: answers each chat completion with ``answer`` and
     keeps every request body."""
 
-    def __init__(self, answer="person", status=200):
-        self.answer, self.status, self.requests = answer, status, []
+    def __init__(self, answer="person", status=200, health=200, fail_first=0, delay=0.0):
+        self.answer, self.status, self.health, self.requests = answer, status, health, []
+        self.fail_first, self.delay, self.health_checks = fail_first, delay, 0
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                stub.health_checks += 1
+                ok = self.path == "/health" and stub.health == 200
+                self.send_response(stub.health if self.path == "/health" else 404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"status": "ok" if ok else "loading model"}).encode())
+
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 stub.requests.append((self.path, body))
+                if stub.delay:
+                    time.sleep(stub.delay)
+                failing = len(stub.requests) <= stub.fail_first
                 payload = json.dumps({"choices": [{"message": {"role": "assistant", "content": stub.answer}}]})
-                self.send_response(stub.status)
+                self.send_response(500 if failing else stub.status)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 self.wfile.write(payload.encode())
@@ -114,7 +127,7 @@ class StubLlama:
             def log_message(self, *args):
                 pass
 
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -151,7 +164,7 @@ def test_the_llm_answer_is_the_verdict(llama, answer):
 def test_one_narrow_deterministic_question_per_hint(llama):
     server = llama()
     s = "victor checked the plots"
-    LlamaReferee(server.url, seed=7).judge(s, hint(s, "victor"), "Victor Knuteson")
+    LlamaReferee(server.url, seed=7, check=False).judge(s, hint(s, "victor"), "Victor Knuteson")
     [(path, body)] = server.requests
     assert path == "/v1/chat/completions"
     assert body["temperature"] == 0 and body["seed"] == 7
@@ -171,17 +184,83 @@ def test_an_answer_that_is_not_person_or_word_raises(llama, answer):
     server = llama(answer=answer)
     s = "Will the crate come back?"
     with pytest.raises(RefereeError):
-        LlamaReferee(server.url).judge(s, hint(s, "Will"), "Will Ames")
+        LlamaReferee(server.url, check=False).judge(s, hint(s, "Will"), "Will Ames")
+    assert len(server.requests) == 1                     # a broken answer is not retried
 
 
 def test_a_server_error_raises(llama):
     server = llama(status=500)
     s = "Will the crate come back?"
     with pytest.raises(RefereeError):
-        LlamaReferee(server.url).judge(s, hint(s, "Will"), "Will Ames")
+        LlamaReferee(server.url, check=False).judge(s, hint(s, "Will"), "Will Ames")
 
 
 def test_an_unreachable_server_raises():
     s = "Will the crate come back?"
     with pytest.raises(RefereeError):
-        LlamaReferee("http://127.0.0.1:9", timeout=2).judge(s, hint(s, "Will"), "Will Ames")
+        LlamaReferee("http://127.0.0.1:9", timeout=2, check=False).judge(s, hint(s, "Will"), "Will Ames")
+
+
+# --- step 20, box 4: a short timeout, one retry, and a health check at start-up ------------
+
+WILL = "Will the crate come back?"
+
+
+def test_the_timeout_is_a_short_setting_with_one_retry():
+    r = LlamaReferee("http://127.0.0.1:1", check=False)
+    assert (r.timeout, r.retries) == (10.0, 1)
+    assert LlamaReferee("http://127.0.0.1:1", timeout=0.5, retries=0, check=False).timeout == 0.5
+
+
+def test_a_failed_call_is_retried_once(llama):
+    server = llama(fail_first=1)
+    assert LlamaReferee(server.url, check=False).judge(WILL, hint(WILL, "Will"), "Will Ames") == "person"
+    assert len(server.requests) == 2
+
+
+def test_two_failed_calls_raise(llama):
+    server = llama(fail_first=2)
+    with pytest.raises(RefereeError):
+        LlamaReferee(server.url, check=False).judge(WILL, hint(WILL, "Will"), "Will Ames")
+    assert len(server.requests) == 2
+
+
+def test_no_retry_when_retries_is_zero(llama):
+    server = llama(fail_first=1)
+    with pytest.raises(RefereeError):
+        LlamaReferee(server.url, retries=0, check=False).judge(WILL, hint(WILL, "Will"), "Will Ames")
+    assert len(server.requests) == 1
+
+
+def test_a_slow_server_times_out_and_is_retried(llama):
+    server = llama(delay=0.5)
+    t0 = time.monotonic()
+    with pytest.raises(RefereeError):
+        LlamaReferee(server.url, timeout=0.1, check=False).judge(WILL, hint(WILL, "Will"), "Will Ames")
+    assert len(server.requests) == 2 and time.monotonic() - t0 < 2
+
+
+def test_the_health_check_runs_at_start_up(llama):
+    server = llama(answer="word")
+    LlamaReferee(server.url)
+    assert server.health_checks == 1
+    [(path, body)] = server.requests                   # one synthetic question: the model answers
+    assert path == "/v1/chat/completions"
+
+
+@pytest.mark.parametrize("kw", [{"health": 503}, {"health": 500}, {"answer": "maybe"}, {"status": 500}])
+def test_a_server_or_model_that_does_not_answer_fails_start_up(llama, kw):
+    server = llama(**kw)
+    with pytest.raises(ModelLoadError):
+        LlamaReferee(server.url)
+
+
+def test_no_server_fails_start_up():
+    with pytest.raises(ModelLoadError):
+        LlamaReferee("http://127.0.0.1:9", timeout=0.5)
+
+
+def test_the_health_check_can_be_skipped(llama):
+    server = llama(health=503)
+    LlamaReferee(server.url, check=False)
+    assert (server.health_checks, server.requests) == (0, [])
