@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, Optional
 
 from .finder import LlamaSpanModel
 from .model import CombinedModel, SpacyModel, SpanModel
@@ -37,17 +37,20 @@ class Setup:
     referee: HintReferee
 
 
-def load_setup(name: str, *, llm_url: str = DEFAULT_LLM_URL, allow: Iterable[str] = ()) -> Setup:
+def load_setup(name: str, *, llm_url: str = DEFAULT_LLM_URL, allow: Iterable[str] = (),
+               spacy_model: Optional[SpacyModel] = None) -> Setup:
     """The setup ``name``, loaded. A model that does not load, or an LLM server that fails its
     health check, stops start-up (``ModelLoadError``, Q41); an ``llm_url`` that is not local or
-    allowlisted is refused (``EndpointRefused``)."""
+    allowlisted is refused (``EndpointRefused``). ``spacy_model``, an ``en_core_web_trf``
+    ``SpacyModel`` already loaded, is used instead of loading another, so several setups can
+    share one pipeline (the step 27 benchmark)."""
     if name not in SETUPS:
         raise ValueError(f"unknown Pass 2 setup {name!r}: choose one of {', '.join(SETUPS)}")
     allow = tuple(allow)
     if name == "qwen":
         return Setup(name, LlamaSpanModel(llm_url, allow, model=LLM_LABEL),
                      LlamaReferee(llm_url, allow, model=LLM_LABEL))
-    spacy_model = SpacyModel(TRF_PIPELINE)
+    spacy_model = spacy_model if spacy_model is not None else SpacyModel(TRF_PIPELINE)
     tags = TagReferee(TRF_PIPELINE, nlp=spacy_model.nlp)
     if name == "trf":
         return Setup(name, spacy_model, tags)
