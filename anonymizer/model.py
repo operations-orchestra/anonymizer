@@ -20,6 +20,9 @@ Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 RFC1918: tuple[Network, ...] = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 LOCAL_NAMES = frozenset({"localhost"})
 
+# The default spaCy pipeline of Pass 2 (Q53, superseding Q40's en_core_web_sm, which stays a setting).
+DEFAULT_PIPELINE = "en_core_web_trf"
+
 
 class Pass2Unavailable(RuntimeError):
     """Pass 2 failed, timed out, or broke its contract. The record is held back (Q16):
@@ -61,12 +64,13 @@ class SpacyModel:
     entity types are left alone. A PERSON span whose text is a ``jargon.txt`` entry, compared as
     written (case-sensitive), is dropped (Q39).
 
-    ``model`` is the name of an installed spaCy pipeline (Q40). It is loaded once, here, in this
+    ``model`` is the name of an installed spaCy pipeline, default ``en_core_web_trf`` (Q53);
+    ``en_core_web_sm`` stays a setting (Q40). It is loaded once, here, in this
     process: nothing is sent anywhere, so no endpoint check is needed. A pipeline that does not
     load raises ``ModelLoadError`` (Q41).
     """
 
-    def __init__(self, model: str = "en_core_web_sm", jargon: Optional[Iterable[str]] = None):
+    def __init__(self, model: str = DEFAULT_PIPELINE, jargon: Optional[Iterable[str]] = None):
         self.model = model
         self.jargon = jargon_terms() if jargon is None else frozenset(jargon)
         try:
