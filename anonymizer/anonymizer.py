@@ -41,6 +41,10 @@ __all__ = ["Pass1Anonymizer"]
 
 Roles = Mapping[int, tuple[str, ...]]
 
+# Seconds each Pass 2 call (one finder call per string, one referee call per hint) may take.
+# Above LlamaReferee's worst case with its defaults (two 10 s attempts), so its own timeout fires first.
+DEFAULT_PASS2_DEADLINE = 30.0
+
 
 @dataclass
 class _Counts:
@@ -77,6 +81,10 @@ class Pass1Anonymizer:
     ``model.SpacyModel`` in use, a ``model.StubModel`` (finds nothing) in tests; ``referee`` is a
     ``referee.TagReferee`` or ``referee.LlamaReferee`` in use, a ``referee.FixedReferee`` in tests.
 
+    ``pass2_deadline`` is the hard deadline, in seconds, on each Pass 2 call: a finder or referee
+    that has not answered by then holds the record back (``Pass2Unavailable``, Q16), even if it
+    hangs without raising. ``None`` waits for ever.
+
     ``phone_countries`` are the countries whose national phone numbers Pass 1 replaces
     (``phones.phone_pattern``, Q45); numbers written with ``+`` are replaced whatever the country.
 
@@ -86,11 +94,15 @@ class Pass1Anonymizer:
 
     def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: SpanModel, referee: HintReferee,
                  words: Optional[frozenset[str]] = None, cache_size: int = 64,
-                 phone_countries: tuple[str, ...] = DEFAULT_COUNTRIES):
+                 phone_countries: tuple[str, ...] = DEFAULT_COUNTRIES,
+                 pass2_deadline: Optional[float] = DEFAULT_PASS2_DEADLINE):
+        if pass2_deadline is not None and not pass2_deadline > 0:
+            raise ValueError(f"pass2_deadline must be a positive number of seconds or None, not {pass2_deadline!r}")
         self.people = people
         self.shifts = shifts
         self.model = model
         self.referee = referee
+        self.pass2_deadline = pass2_deadline
         self.words = words if words is not None else common_words()
         self.phones = phone_pattern(phone_countries)
         self._cache: OrderedDict[frozenset[int], tuple[Variant, ...]] = OrderedDict()
@@ -119,10 +131,11 @@ class Pass1Anonymizer:
         if not text:
             return text, ()
         r1 = pass1(text, match(text, vs, self.words, self.phones), roles)
-        found = run_pass2(self.model, r1)
+        found = run_pass2(self.model, r1, self.pass2_deadline)
         edits = pass1_edits(text, r1.replaced, roles)
         final, applied = pass2(r1, found, roles, token_stretches(edits),
-                               judge=lambda h: run_referee(self.referee, r1.text, h, self._candidate(h)))
+                               judge=lambda h: run_referee(self.referee, r1.text, h, self._candidate(h),
+                                                           self.pass2_deadline))
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)

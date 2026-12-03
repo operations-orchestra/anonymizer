@@ -145,3 +145,100 @@ def test_the_audit_leaves_out_records_the_referee_held_back(directory, shifts, t
     path = anon.audit(recs, tmp_path / "audit")
     entries = [json.loads(line) for line in path.read_text().splitlines()]
     assert [e["native_id"] for e in entries] == ["1"]
+
+
+# --- box 5: a hard deadline on Pass 2 calls: a client that hangs holds the record back -----
+
+import threading                                                  # noqa: E402
+import time                                                       # noqa: E402
+
+from anonymizer.model import run_pass2                            # noqa: E402
+from anonymizer.referee import run_referee                        # noqa: E402
+from anonymizer.types import Pass1Result                          # noqa: E402
+
+
+@pytest.fixture
+def release():
+    """An event the hanging clients wait on; set at teardown so their threads end."""
+    event = threading.Event()
+    yield event
+    event.set()
+
+
+class HangingModel:
+    def __init__(self, release):
+        self.release = release
+
+    def find(self, text, hints):
+        self.release.wait(10)
+        return []
+
+
+class HangingReferee:
+    def __init__(self, release):
+        self.release = release
+
+    def judge(self, text, hint, candidate):
+        self.release.wait(10)
+        return "word"
+
+
+class SlowReferee:
+    def judge(self, text, hint, candidate):
+        time.sleep(0.05)
+        return "person"
+
+
+def test_run_pass2_holds_back_a_hanging_finder(release):
+    t0 = time.monotonic()
+    with pytest.raises(Pass2Unavailable, match="deadline"):
+        run_pass2(HangingModel(release), Pass1Result("ok", (), ()), deadline=0.2)
+    assert time.monotonic() - t0 < 2
+
+
+def test_run_referee_holds_back_a_hanging_referee(release):
+    h = Span(21, 25, "Mark", "name", "common-word", (567890,))
+    t0 = time.monotonic()
+    with pytest.raises(Pass2Unavailable, match="deadline"):
+        run_referee(HangingReferee(release), MARK_HINT, h, "Mark Ellis", deadline=0.2)
+    assert time.monotonic() - t0 < 2
+
+
+def test_the_deadline_is_a_setting_of_the_anonymizer(directory, shifts):
+    assert Pass1Anonymizer(directory, shifts, StubModel(), FixedReferee("word")).pass2_deadline == 30.0
+    for bad in (0, -1.0):
+        with pytest.raises(ValueError, match="deadline"):
+            Pass1Anonymizer(directory, shifts, StubModel(), FixedReferee("word"), pass2_deadline=bad)
+
+
+def test_a_hanging_finder_holds_the_record_back(directory, shifts, release):
+    anon = Pass1Anonymizer(directory, shifts, HangingModel(release), FixedReferee("word"), pass2_deadline=0.2)
+    t0 = time.monotonic()
+    with pytest.raises(Pass2Unavailable):
+        anon.anonymize(record("Mohammad paged."))
+    assert time.monotonic() - t0 < 2
+
+
+def test_a_hanging_referee_holds_the_record_back(directory, shifts, release):
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), HangingReferee(release), pass2_deadline=0.2)
+    t0 = time.monotonic()
+    with pytest.raises(Pass2Unavailable) as e:
+        anon.anonymize(record(MARK_HINT))
+    assert time.monotonic() - t0 < 2 and "Mark" not in str(e.value)
+
+
+def test_a_slow_referee_within_the_deadline_is_fine(directory, shifts):
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), SlowReferee(), pass2_deadline=2)
+    assert anon.anonymize(record(MARK_HINT)).record.text == "The tracker tripped. [Shift leader] the run bad."
+
+
+def test_no_deadline_calls_the_client_directly(directory, shifts):
+    seen = []
+
+    class Where:
+        def find(self, text, hints):
+            seen.append(threading.current_thread() is threading.main_thread())
+            return []
+
+    Pass1Anonymizer(directory, shifts, Where(), FixedReferee("word"), pass2_deadline=None).anonymize(record("ok"))
+    assert seen == [True]

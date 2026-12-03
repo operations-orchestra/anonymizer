@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Iterable, Literal, Optional, Protocol, runtime_checkable
 
-from .model import ModelLoadError, Pass2Unavailable, check_endpoint
+from .model import DeadlineExceeded, ModelLoadError, Pass2Unavailable, call_with_deadline, check_endpoint
 from .types import Span
 
 Verdict = Literal["person", "word"]
@@ -167,11 +167,15 @@ class LlamaReferee:
             raise RefereeError(f"hint referee at {self.url} answered outside person/word")
         return answer  # type: ignore[return-value]
 
-def run_referee(referee: HintReferee, text: str, hint: Span, candidate: str) -> Verdict:
-    """``referee``'s verdict on ``hint``; raise ``Pass2Unavailable`` on any failure, or on an
+def run_referee(referee: HintReferee, text: str, hint: Span, candidate: str,
+                deadline: Optional[float] = None) -> Verdict:
+    """``referee``'s verdict on ``hint``; raise ``Pass2Unavailable`` on any failure, on no answer
+    within ``deadline`` seconds (``model.call_with_deadline``; ``None`` waits for ever), or on an
     answer that is not exactly ``person`` or ``word``. The message never holds the text."""
     try:
-        verdict = referee.judge(text, hint, candidate)
+        verdict = call_with_deadline(lambda: referee.judge(text, hint, candidate), deadline)
+    except DeadlineExceeded as e:
+        raise Pass2Unavailable(f"hint referee missed its deadline ({e}); record held back") from e
     except Exception as e:
         raise Pass2Unavailable(f"hint referee failed ({type(e).__name__}); record held back") from e
     if not isinstance(verdict, str) or verdict not in VERDICTS:
