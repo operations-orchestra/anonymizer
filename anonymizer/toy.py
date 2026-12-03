@@ -5,7 +5,8 @@ A toy set is what ``orchestra synth --people people.example.yaml`` writes into i
   source/raw_text/records.jsonl   raw records with invented names, one per line
   source/shiftlist.example/       the synthetic shift list for them
   source/oncall.example/          the synthetic on-call list, copied in by this module
-  marks.jsonl                     the names the generator inserted, in the audit's format (Q20)
+  marks.jsonl                     the names the generator inserted, in the audit's format (Q20):
+                                  one line per string, keyed by its ``path`` (``/text`` when absent)
 
 The generator writes no on-call list, so the first ``run`` or ``report`` copies the tracked
 ``tests/fixtures/oncall.example/`` into ``source/oncall.example/`` (dev-plan Q31); a list
@@ -50,7 +51,7 @@ from typing import Optional, Sequence, Union
 from adapters.base import RawRecord
 
 from anonymizer.anonymizer import Pass1Anonymizer
-from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occurrences, score
+from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, TEXT_PATH, AuditScore, _covered, _occurrences, score
 from anonymizer.model import Pass2Unavailable, SpacyModel, SpanModel, StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.referee import FixedReferee, HintReferee, TagReferee
@@ -119,15 +120,15 @@ def _wrong(raw: str, replaced: Sequence[Sequence[int]], marked: Sequence[str]) -
 
 def apply_marks(audit_dir: os.PathLike | str, marks: os.PathLike | str) -> int:
     """Fill ``marked`` and ``wrongly_replaced`` in ``audit_dir/sample.jsonl`` from the generator's
-    marks, as a reviewer would. A sampled record with no marks line stops it. Returns the number
-    of entries filled."""
+    marks, as a reviewer would, string by string (source, native_id, path). A sampled string with
+    no marks line stops it. Returns the number of entries filled."""
     by_key = _marks(Path(marks))
     path = Path(audit_dir) / SAMPLE_FILE
     entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
     for e in entries:
-        key = (e["source"], e["native_id"])
+        key = (e["source"], e["native_id"], e.get("path", TEXT_PATH))
         if key not in by_key:
-            raise ValueError(f"{e['source']} record {e['native_id']}: no marks in {Path(marks).name}")
+            raise ValueError(f"{e['source']} record {e['native_id']} {key[2]}: no marks in {Path(marks).name}")
         e["marked"] = list(by_key[key])
         e["wrongly_replaced"] = _wrong(e["raw"], e["replaced"], e["marked"])
     tmp = path.with_suffix(".tmp")
@@ -239,13 +240,16 @@ def _minus(a: Found, b: Found) -> Found:
     return tuple(out)
 
 
-def _marks(path: Path) -> dict[tuple[str, str], list[str]]:
+Marks = dict[tuple[str, str, str], list[str]]    # (source, native_id, path) -> marked names
+
+
+def _marks(path: Path) -> Marks:
     with open(path, encoding="utf-8") as f:
-        return {(m["source"], m["native_id"]): m["marked"] for m in map(json.loads, filter(str.strip, f))}
+        return {(m["source"], m["native_id"], m.get("path", TEXT_PATH)): m["marked"]
+                for m in map(json.loads, filter(str.strip, f))}
 
 
-def _measure(anon: Pass1Anonymizer, records: Sequence[RawRecord],
-             marks: dict[tuple[str, str], list[str]]) -> _Pass:
+def _measure(anon: Pass1Anonymizer, records: Sequence[RawRecord], marks: Marks) -> _Pass:
     held = replaced = by_model = hints = marked = 0
     misses: list[tuple[str, str, str]] = []
     wrong: list[tuple[str, str, str]] = []
@@ -255,16 +259,17 @@ def _measure(anon: Pass1Anonymizer, records: Sequence[RawRecord],
         except Pass2Unavailable:
             held += 1
             continue
-        names = marks.get((r.source, r.native_id), [])
-        replaced += len(t.replaced)
         by_model += t.anonymized.found_by_model
         hints += t.unresolved_hints
-        for name in dict.fromkeys(names):
-            for a, b in _occurrences(r.text, name):
-                marked += 1
-                if not _covered(r.text, a, b, t.replaced):
-                    misses.append((r.source, r.native_id, name))
-        wrong += [(r.source, r.native_id, w) for w in _wrong(r.text, t.replaced, names)]
+        for s in t.strings:
+            names = marks.get((r.source, r.native_id, s.path), [])
+            replaced += len(s.replaced)
+            for name in dict.fromkeys(names):
+                for a, b in _occurrences(s.raw, name):
+                    marked += 1
+                    if not _covered(s.raw, a, b, s.replaced):
+                        misses.append((r.source, r.native_id, name))
+            wrong += [(r.source, r.native_id, w) for w in _wrong(s.raw, s.replaced, names)]
     return _Pass(held, replaced, by_model, hints, marked, tuple(misses), tuple(wrong))
 
 
