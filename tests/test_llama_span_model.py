@@ -124,3 +124,17 @@ def test_digits_and_detector_names_are_dropped_in_pass2(llama):
     text = "Smith checked HBP02 and LV-HB."
     found = run_pass2(LlamaSpanModel(server.url, check=False, jargon=()), Pass1Result(text, (), ()))
     assert [s.text for s in found] == ["Smith"]
+
+
+# --- box 3: broken output holds the record back -------------------------------------------
+
+@pytest.mark.parametrize("answer", ["Smith", '{"names": []}', "[1]", '["Smith"'])
+def test_broken_output_holds_the_record_back(llama, answer):
+    server = llama(answer=answer)
+    with pytest.raises(Pass2Unavailable):
+        run_pass2(LlamaSpanModel(server.url, check=False), Pass1Result(TEXT, (), ()))
+
+
+def test_a_dead_server_holds_the_record_back():
+    with pytest.raises(Pass2Unavailable):
+        run_pass2(LlamaSpanModel("http://127.0.0.1:9", timeout=0.3, check=False), Pass1Result(TEXT, (), ()))
