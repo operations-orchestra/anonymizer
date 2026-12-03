@@ -182,11 +182,48 @@ def _literal(text: str) -> Optional[str]:
 
 SL = ("Shift leader",)
 
+# Invented people who stand behind the role tokens of the probe sentences, so Pass 1 writes them.
+_BEHIND: dict[str, tuple[Person, Optional[tuple[str, ...]]]] = {
+    "[Shift leader]": (Person(id=101, familyname="Zabrowsky", givenname="Quillon"), SL),
+    "[DQM shifter]": (Person(id=102, familyname="Ferncastle", givenname="Ysolde"), ("DQM shifter",)),
+    "[Technical shifter]": (Person(id=103, familyname="Brackwater", givenname="Ottoline"), ("Technical shifter",)),
+    "[person]": (Person(id=104, familyname="Hollowbrook", givenname="Tamsin"), None),   # on shift, no role
+}
+_EMAIL = "[email]"
+_TOKEN = re.compile("|".join(map(re.escape, [*_BEHIND, _EMAIL])))
+
+
+def _put_back(text: str, targets: Iterable[Target]) -> tuple[str, tuple[Target, ...], tuple[Person, ...], dict]:
+    """``text`` (Pass 1's output) with a name put back for each role token, of an invented person
+    on shift with that role, and an address for each ``[email]``; the targets moved with it.
+    Pass 1 then writes the tokens again, and Pass 2's clipping protects them (Q38)."""
+    out, shifts, people, roles, at = [], [], {}, {}, 0
+    for m in _TOKEN.finditer(text):
+        token = m.group()
+        if token == _EMAIL:
+            name = "ops.desk@example.org"
+        else:
+            person, role = _BEHIND[token]
+            name = f"{person.givenname} {person.familyname}"
+            people[person.id] = person
+            if role:
+                roles[person.id] = role
+        out += [text[at:m.start()], name]
+        shifts.append((m.end(), len(name) - len(token)))
+        at = m.end()
+    out.append(text[at:])
+
+    def move(i: int) -> int:
+        return i + sum(d for end, d in shifts if end <= i)
+
+    moved = tuple(Target(move(t.start), move(t.end), t.label, t.name, t.path) for t in targets)
+    return "".join(out), moved, tuple(people.values()), roles
+
 
 def hint_inputs(path: Optional[os.PathLike | str] = None) -> list[BenchText]:
     """The hint probe set (``tests/fixtures/hint_probe.example.yaml``) as inputs: each sentence with
-    its candidate alone on shift as Shift leader and the tracked word lists, so Pass 1 makes the
-    entry's hint. A hint that is not a form of the candidate's names (``HB``) is their nickname.
+    its candidate on shift as Shift leader and the tracked word lists, so Pass 1 makes the entry's
+    hint, and a name put back for each role token (``_put_back``). A hint that is not a form of the candidate's names (``HB``) is their nickname.
     The hint is the one target, labelled ``person`` or ``word``; ambiguous entries have none."""
     from anonymizer import probe
     out = []
@@ -195,20 +232,22 @@ def hint_inputs(path: Optional[os.PathLike | str] = None) -> list[BenchText]:
         nick = () if i.word.lower() in (given.lower(), family.lower()) else (i.word,)
         person = Person(id=1, familyname=family, givenname=given, nicknames=nick)
         targets = () if i.label == "ambiguous" else (Target(i.hint.start, i.hint.end, i.label, i.word),)
-        out.append(BenchText("hint", str(n), i.sentence, people=(person,), roles={1: SL}, targets=targets,
-                             group=i.group, note=i.split))
+        text, targets, others, roles = _put_back(i.sentence, targets)
+        out.append(BenchText("hint", str(n), text, people=(person, *others), roles={1: SL, **roles},
+                             targets=targets, group=i.group, note=i.split))
     return out
 
 
 def span_inputs(path: Optional[os.PathLike | str] = None) -> list[BenchText]:
-    """The span probe set (``tests/fixtures/span_probe.example.yaml``) as inputs: nobody on shift
-    (its people are the ones Pass 1 cannot know), the tracked word lists; every labelled person and
-    word occurrence is a target."""
+    """The span probe set (``tests/fixtures/span_probe.example.yaml``) as inputs: on shift only the
+    people put back for its role tokens (``_put_back``); its own people are the ones Pass 1 cannot
+    know. The tracked word lists; every labelled person and word occurrence is a target."""
     from anonymizer import span_probe
     out = []
     for n, i in enumerate(span_probe.load_span_set(path or span_probe.DEFAULT_SPAN_SET), 1):
-        targets = tuple(Target(a, b, label, name) for a, b, label, name in i.targets)
-        out.append(BenchText("span", str(n), i.text, targets=targets, group=i.group, note=i.split))
+        text, targets, people, roles = _put_back(i.text, (Target(a, b, label, name) for a, b, label, name in i.targets))
+        out.append(BenchText("span", str(n), text, people=people, roles=roles, targets=targets, group=i.group,
+                             note=i.split))
     return out
 
 

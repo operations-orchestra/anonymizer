@@ -7,6 +7,7 @@ Pass 1 hints and the referee calls.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -186,10 +187,33 @@ def test_the_hint_probe_set_becomes_one_input_per_entry(fixture_path):
     inputs = bench.hint_inputs(fixture_path("hint_probe.example.yaml"))
     assert len(inputs) == len(entries)
     for e, i in zip(entries, inputs):
-        assert i.text == e.sentence and i.group == e.group and i.note == e.split
-        assert [(t.start, t.end, t.label) for t in i.targets] == \
-            ([] if e.label == "ambiguous" else [(e.hint.start, e.hint.end, e.label)])
-        assert i.roles == {1: ("Shift leader",)} and i.words is None
+        assert i.group == e.group and i.note == e.split
+        assert [(i.text[t.start:t.end], t.label) for t in i.targets] == \
+            ([] if e.label == "ambiguous" else [(e.word, e.label)])
+        assert i.people[0].id == 1 and i.roles[1] == ("Shift leader",) and i.words is None
+
+
+ROLE_TOKEN = re.compile(r"\[(?:Shift leader|DQM shifter|Technical shifter|person|email)\]")
+
+
+@pytest.mark.parametrize("which", ["hint", "span"])
+def test_each_role_token_of_a_probe_sentence_is_put_back_as_a_name_pass_1_replaces(fixture_path, which):
+    """The probe sentences are Pass 1's output: a role token stands for a name Pass 1 replaced.
+    The bench puts a name back for it, of someone on shift with that role, so Pass 1 writes the
+    token again and Pass 2's clipping protects it (Q38), as in the pipeline."""
+    load = {"hint": (load_probe_set, "hint_probe.example.yaml", lambda e: e.sentence),
+            "span": (load_span_set, "span_probe.example.yaml", lambda e: e.text)}[which]
+    entries = load[0](fixture_path(load[1]))
+    inputs = getattr(bench, f"{which}_inputs")(fixture_path(load[1]))
+    put_back = 0
+    for e, i in zip(entries, inputs):
+        original = load[2](e)
+        assert not ROLE_TOKEN.search(i.text), i.text
+        if ROLE_TOKEN.search(original):
+            put_back += 1
+            out = run_text(i, bench_setup("pass1")).outputs[0]
+            assert ROLE_TOKEN.findall(out) == ROLE_TOKEN.findall(original), (original, out)
+    assert put_back >= 5
 
 
 def test_a_hint_that_is_not_a_name_form_is_the_candidates_nickname(fixture_path):
@@ -212,13 +236,15 @@ def test_pass_1_makes_the_hint_of_every_hint_probe_entry_but_three_kinds(fixture
     assert alone == {"Pat", "Turner", "Mark"}
 
 
-def test_the_span_probe_set_has_nobody_on_shift_and_every_label_as_a_target(fixture_path):
+def test_the_span_probe_set_has_only_its_role_tokens_people_on_shift(fixture_path):
     entries = load_span_set(fixture_path("span_probe.example.yaml"))
     inputs = bench.span_inputs(fixture_path("span_probe.example.yaml"))
     assert len(inputs) == len(entries)
     for e, i in zip(entries, inputs):
-        assert i.people == () and i.text == e.text
-        assert [(t.start, t.end, t.label, t.name) for t in i.targets] == list(e.targets)
+        if not ROLE_TOKEN.search(e.text):
+            assert i.people == () and i.text == e.text
+        assert [(i.text[t.start:t.end], t.label, t.name) for t in i.targets] == \
+            [(e.text[a:b], label, name) for a, b, label, name in e.targets]
 
 
 def test_pass_1_alone_catches_no_span_probe_person(fixture_path):
