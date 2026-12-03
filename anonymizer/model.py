@@ -54,6 +54,27 @@ class StubModel:
         return []
 
 
+class CombinedModel:
+    """The spans of several finders together (Q64): ``trf`` and Qwen3-8B miss different people.
+
+    Overlapping spans are merged later, when Pass 2 writes them (``replace.pass2``). If any part
+    raises, so does this, and the record is held back (Q16). ``missing`` gathers the names the LLM
+    parts dropped (``finder.LlamaSpanModel.missing``), for the probes.
+    """
+
+    def __init__(self, *models: "SpanModel"):
+        if len(models) < 2:
+            raise ValueError("a combined finder needs at least two finders")
+        self.models = models
+
+    def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
+        return [s for m in self.models for s in m.find(text, hints)]
+
+    @property
+    def missing(self) -> list[str]:
+        return [n for m in self.models for n in getattr(m, "missing", ())]
+
+
 class ModelLoadError(RuntimeError):
     """The Pass 2 model did not load. Start-up stops (Q41): no record may be anonymized without it."""
 

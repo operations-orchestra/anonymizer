@@ -16,12 +16,10 @@ other than ``person`` or ``word`` into ``Pass2Unavailable``: the record is held 
 """
 from __future__ import annotations
 
-import json
-import urllib.error
-import urllib.request
 from typing import Any, Callable, Iterable, Literal, Optional, Protocol, runtime_checkable
 
-from .model import DeadlineExceeded, ModelLoadError, Pass2Unavailable, call_with_deadline, check_endpoint
+from .llama import LlamaClient, LlamaError
+from .model import DeadlineExceeded, ModelLoadError, Pass2Unavailable, call_with_deadline
 from .types import Span
 
 Verdict = Literal["person", "word"]
@@ -97,9 +95,9 @@ def mark_hint(text: str, hint: Span) -> str:
 class LlamaReferee:
     """Asks a local ``llama-server`` (OpenAI-compatible ``/v1/chat/completions``), one hint at a time.
 
-    ``url`` must pass ``check_endpoint(url, allow)``: raw text goes only to this machine or the
-    experiment's network. Answers are deterministic (temperature 0, ``seed``) and constrained by
-    ``GRAMMAR``; Qwen3's thinking is turned off through the chat template. ``model`` is only a label.
+    The request goes through ``llama.LlamaClient``, shared with the LLM span finder: ``url`` must
+    pass ``check_endpoint(url, allow)``; answers are deterministic (temperature 0, ``seed``) and
+    constrained by ``GRAMMAR``; Qwen3's thinking is off. ``model`` is only a label.
 
     Each request waits ``timeout`` seconds at most, and a request that fails (no connection, a
     timeout, an HTTP error, a reply that is not a chat completion) is tried ``retries`` more
@@ -111,21 +109,19 @@ class LlamaReferee:
 
     def __init__(self, url: str, allow: Iterable[str] = (), *, timeout: float = 10.0, retries: int = 1,
                  seed: int = 0, model: str = "local", check: bool = True):
-        self.url = check_endpoint(url, allow).rstrip("/")
-        self.timeout, self.retries, self.seed, self.model = timeout, max(0, retries), seed, model
+        self.client = LlamaClient(url, allow, timeout=timeout, retries=retries, seed=seed, model=model)
         if check:
             self.health()
 
+    url = property(lambda self: self.client.url)
+    timeout = property(lambda self: self.client.timeout)
+    retries = property(lambda self: self.client.retries)
+    seed = property(lambda self: self.client.seed)
+    model = property(lambda self: self.client.model)
+
     def health(self) -> None:
         """Raise ``ModelLoadError`` unless the server is up and the model answers person or word."""
-        try:
-            with urllib.request.urlopen(f"{self.url}/health", timeout=self.timeout) as resp:
-                status = json.load(resp).get("status")
-        except (urllib.error.URLError, OSError, ValueError, AttributeError) as e:
-            raise ModelLoadError(f"hint referee at {self.url} failed its health check ({type(e).__name__}): "
-                                 "Pass 2 cannot start") from e
-        if status != "ok":
-            raise ModelLoadError(f"hint referee at {self.url} is not ready: Pass 2 cannot start")
+        self.client.server_up("hint referee")
         try:
             self.judge(HEALTH_TEXT, HEALTH_HINT, HEALTH_CANDIDATE)
         except RefereeError as e:
@@ -136,36 +132,19 @@ class LlamaReferee:
         question = (f'Sentence: "{mark_hint(text, hint)}"\n'
                     f'Is [[{hint.text}]] here the person {candidate}, or an ordinary word? '
                     "Answer person or word.")
-        return {
-            "model": self.model,
-            "messages": [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": question}],
-            "temperature": 0,
-            "seed": self.seed,
-            "max_tokens": 4,
-            "grammar": GRAMMAR,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-
-    def _ask(self, body: bytes) -> Any:
-        req = urllib.request.Request(f"{self.url}/v1/chat/completions", data=body,
-                                     headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-            return json.load(resp)["choices"][0]["message"]["content"]
+        return self.client.body([{"role": "system", "content": SYSTEM_PROMPT},
+                                 {"role": "user", "content": question}], max_tokens=4, grammar=GRAMMAR)
 
     def judge(self, text: str, hint: Span, candidate: str) -> Verdict:
-        body = json.dumps(self.request(text, hint, candidate)).encode()
-        for attempt in range(self.retries + 1):
-            try:
-                answer = self._ask(body)
-                break
-            except (urllib.error.URLError, OSError, ValueError, KeyError, IndexError, TypeError) as e:
-                if attempt == self.retries:
-                    raise RefereeError(f"hint referee at {self.url} failed ({type(e).__name__}) "
-                                       f"after {attempt + 1} attempt(s)") from e
+        try:
+            answer = self.client.post(self.request(text, hint, candidate))
+        except LlamaError as e:
+            raise RefereeError(f"hint referee at {self.url} failed: {e}") from e
         answer = answer.strip() if isinstance(answer, str) else answer
         if answer not in VERDICTS:
             raise RefereeError(f"hint referee at {self.url} answered outside person/word")
         return answer  # type: ignore[return-value]
+
 
 def run_referee(referee: HintReferee, text: str, hint: Span, candidate: str,
                 deadline: Optional[float] = None) -> Verdict:

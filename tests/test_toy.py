@@ -238,7 +238,7 @@ def test_a_setup_and_a_model_are_not_both_given(toy_set, people):
 
 def test_an_unknown_setup_is_refused_by_the_toy(toy_set, people):
     with pytest.raises(SystemExit):
-        toy.main([str(toy_set), "--people", str(people[0]), "--setup", "qwen"])
+        toy.main([str(toy_set), "--people", str(people[0]), "--setup", "qwen3"])
 
 
 def test_the_default_model_of_the_toy_is_the_transformer_pipeline():

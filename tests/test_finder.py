@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from anonymizer.finder import FINDER_GRAMMAR, FinderError, LlamaFinder, locate_names
+from anonymizer.finder import FINDER_GRAMMAR, FinderError, LlamaSpanModel, locate_names
 from anonymizer.model import EndpointRefused, SpanModel
 
 from test_referee import StubLlama
@@ -36,8 +36,8 @@ def test_a_name_inside_a_longer_word_is_not_found():
 
 def test_a_name_the_text_does_not_hold_is_dropped_and_reported():
     spans, missing = locate_names("asked lyu about the scan", ["lyu", "Jane Doe", "Lyu"])
-    assert texts(spans) == [("lyu", 6)]
-    assert missing == ["Jane Doe", "Lyu"]          # matched as written: case counts
+    assert texts(spans) == [("lyu", 6)]            # "Lyu" is found again on the second look (Q63)
+    assert missing == ["Jane Doe"]
 
 
 def test_a_name_inside_a_longer_returned_name_is_one_span():
@@ -55,7 +55,7 @@ def test_non_ascii_names_are_whole_words():
     assert texts(spans) == [("Jürgen", 4), ("Søren", 12), ("Nguyễn", 22)]
 
 
-# --- LlamaFinder: one request per text, grammar-constrained ---------------------------------
+# --- LlamaSpanModel: one request per text, grammar-constrained ---------------------------------
 
 @pytest.fixture
 def stub():
@@ -72,13 +72,13 @@ def stub():
 
 
 def test_the_llm_finder_is_a_span_model():
-    assert isinstance(LlamaFinder("http://127.0.0.1:1"), SpanModel)
+    assert isinstance(LlamaSpanModel("http://127.0.0.1:1", check=False), SpanModel)
 
 
 def test_the_request_is_deterministic_and_constrained(stub):
     server = stub('["Smith"]')
     text = "[Shift leader] and Smith checked HBP02."
-    spans = LlamaFinder(server.url).find(text, [])
+    spans = LlamaSpanModel(server.url, check=False).find(text, [])
     assert texts(spans) == [("Smith", 19)]
     path, body = server.requests[0]
     assert path == "/v1/chat/completions"
@@ -89,29 +89,29 @@ def test_the_request_is_deterministic_and_constrained(stub):
 
 def test_names_and_missing_are_both_kept(stub):
     server = stub('["lyu", "Jane Doe"]')
-    finder = LlamaFinder(server.url)
+    finder = LlamaSpanModel(server.url, check=False)
     names = finder.names("asked lyu about the scan")
     assert names == ["lyu", "Jane Doe"]
 
 
 def test_an_empty_answer_finds_nothing(stub):
-    assert LlamaFinder(stub("[]").url).find("Run 900015 looks fine.", []) == []
+    assert LlamaSpanModel(stub("[]").url, check=False).find("Run 900015 looks fine.", []) == []
 
 
 @pytest.mark.parametrize("answer", ['Smith', '{"names": ["Smith"]}', '[1, 2]', '["Smith"', ''])
 def test_an_answer_outside_the_contract_raises(stub, answer):
     with pytest.raises(FinderError):
-        LlamaFinder(stub(answer).url).find("Smith was here.", [])
+        LlamaSpanModel(stub(answer).url, check=False).find("Smith was here.", [])
 
 
 def test_a_server_that_does_not_answer_raises():
     with pytest.raises(FinderError):
-        LlamaFinder("http://127.0.0.1:1", timeout=1).find("Smith was here.", [])
+        LlamaSpanModel("http://127.0.0.1:1", timeout=1, check=False).find("Smith was here.", [])
 
 
 def test_a_hosted_endpoint_is_refused():
     with pytest.raises(EndpointRefused):
-        LlamaFinder("https://api.example.com")
+        LlamaSpanModel("https://api.example.com", check=False)
 
 
 def test_the_grammar_allows_only_a_list_of_strings():
