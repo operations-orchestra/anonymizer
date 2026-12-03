@@ -26,6 +26,12 @@ style: |
   section.score p { margin: 0.5em 0 0 0; }
   section.score td:first-child, section.score th:first-child { text-align: left; }
   section.cases td, section.cases th { padding: 5px 8px; vertical-align: top; }
+  section.probe { font-size: 19px; padding: 36px 48px; justify-content: flex-start; }
+  section.probe h2 { font-size: 28px; }
+  section.probe table { display: table; width: 100%; font-size: 17px; }
+  section.probe td, section.probe th { padding: 2px 10px; text-align: center; }
+  section.probe td:first-child, section.probe th:first-child { text-align: left; }
+  section.probe p, section.probe ul { margin: 0.5em 0 0 0; }
   section.cases code { font-size: 16px; }
   section.tokens td:nth-child(2) code { white-space: nowrap; }
   section.yaml { font-size: 20px; padding: 36px 48px; justify-content: flex-start; }
@@ -478,3 +484,41 @@ pytest tests/test_replace.py -k "word_list or listing or product_name or left_to
 | <span class="bad">✗</span> | <span class="bad">✗</span> | `Victor tested two cases. Victor was Case A` | `[Shift leader] tested two cases. [Shift leader] was Case A` <span class="bad">no hint</span> | unchanged: the second Victor (the winner?) stays replaced |
 | <span class="bad">✗</span> | <span class="bad">✗</span> | same two sentences, `victor` added to the word list | unchanged, Victor at each sentence start a <span class="hint">hint</span>; `Asked Victor` still replaced | first: unchanged, the person leaks · second: `Victor tested two cases. [Shift leader] was Case A` <span class="bad">the wrong Victor</span> |
 | <span class="bad">✗</span> | <span class="bad">✗</span> | `Will willed the rack to win … Will will record the result.` (Will Williamson) | unchanged, both Wills <span class="hint">hints</span> | unchanged: both Wills leak |
+
+---
+
+<!-- _class: probe -->
+
+## LLM hint referee · Probe results (step 19)
+
+68 synthetic hints (`tests/fixtures/hint_probe.example.yaml`): 35 people, 31 words, 2 ambiguous (not scored). One question per hint to `llama-server`, temperature 0, answer forced to `person` or `word`.
+
+| Referee | People caught | Words kept | Lowercase people | `HB` right | ms/hint GPU | ms/hint CPU |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| tags, `en_core_web_sm` | 26/35 | 14/31 | 4/13 | n/a (jargon) | – | 1.5 |
+| tags, `en_core_web_trf` | 28/35 | 15/31 | 6/13 | n/a (jargon) | – | 11 |
+| **Qwen3-8B** Q4_K_M | **35/35** | **21/31** | **13/13** | **21/21** | 109 | 499 |
+| Gemma 3 4B it QAT Q4_0 | 34/35 | 16/31 | 13/13 | 19/21 | 89 | 446 |
+| Llama 3.2 3B Instruct Q4_K_M | 15/35 | 28/31 | 3/13 | 13/21 | 52 | 205 |
+
+<span class="ok">Qwen3-8B</span> is the only model clearly better than the tags: every person caught, the five lowercase leaks of `trf` included, and `HB` person or detector right in 21/21. <span class="bad">Llama 3.2 3B</span> misses 20 of 35 people. Apple M5 Pro laptop; GPU = Metal, CPU = `-ngl 0`; times include the HTTP call from the container.
+
+---
+
+<!-- _class: probe -->
+
+## LLM hint referee · Per group, and what it does not fix
+
+People caught / words kept in each group of the probe set (GPU runs).
+
+| Group (people / words) | `trf` tags | Qwen3-8B | Gemma 3 4B | Llama 3.2 3B |
+|---|:-:|:-:|:-:|:-:|
+| Lowercase names (13 / 12) | 6 / 12 | **13 / 9** | 13 / 6 | 3 / 12 |
+| `HB` (9 / 12) | 9 / 0 | **9 / 12** | 9 / 10 | 1 / 12 |
+| `Will`, `Mark`, `Turner` (12 / 6) | 12 / 3 | 12 / 0 | 11 / 0 | 11 / 4 |
+| `Mark 1 prototype` (0 / 1) | – / 0 | – / 0 | – / 0 | – / 0 |
+
+- <span class="bad">Not fixed</span>: sentence-start `Will` the modal and `Mark` the verb are read as the person by every model, as by Q48's tags; `Mark 1 prototype` too
+- Qwen3-8B's other misses: *the victor of the bet*, *the dean of physics*, *mark the run bad*. All are over-redaction, none a leak
+- Repeatable: two GPU runs of Qwen3-8B gave the same 68 verdicts; GPU and CPU differ in 1–2 verdicts for Gemma and Llama
+- Proposed (L4, to confirm): Qwen3-8B as referee for lowercase hints, `trf` PERSON-or-PROPN as the fallback. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-probe.md)

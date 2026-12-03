@@ -15,6 +15,11 @@ before any hosted model sees the record, in two passes:
   It returns PERSON entities as spans; the code writes the tokens. A person nobody declared
   becomes `[person]`; a span over a Pass 1 hint takes that person's role. A pipeline that does
   not load stops start-up, and a failure on one record holds that record back.
+- **Hint referee (probe only, not yet in the pipeline).** `anonymizer.referee` decides, for one
+  Pass 1 hint, whether it is the candidate person or an ordinary word. Backends: spaCy tags
+  (`TagReferee`), a local LLM behind `llama-server` (`LlamaReferee`, one question per hint,
+  temperature 0, answer forced to `person` or `word`), or a fixed policy (`FixedReferee`).
+  `python -m anonymizer.probe` compares them on a labelled synthetic set (below).
 
 The author field is removed and its role kept as `author_role`. The slides in
 [`docs/slides.md`](docs/slides.md) walk through examples of both passes and the known failures.
@@ -70,8 +75,8 @@ docker build -f utils/Dockerfile -t operations-orchestra .
 docker run --rm operations-orchestra pytest -q ../anonymizer/tests
 ```
 
-Expected result: every test passes, and one is skipped (below). On 2 December 2026: 701 passed,
-1 skipped; with `--run-model`, 702 passed.
+Expected result: every test passes, and one is skipped (below). On 3 December 2026: 749 passed,
+1 skipped.
 
 ### Useful variations
 
@@ -79,6 +84,7 @@ Expected result: every test passes, and one is skipped (below). On 2 December 20
 |---|---|
 | `pytest tests/test_replace.py` | one file: Pass 1 and Pass 2 replacement, tokens, author |
 | `pytest tests/test_spacy_model.py` | the spaCy Pass 2: PERSON spans, jargon dropped, load failures, records held back |
+| `pytest tests/test_referee.py tests/test_probe.py` | the hint referees (LLM against a stub server on 127.0.0.1) and the probe |
 | `pytest tests/test_matcher.py -k mark` | the tests whose names contain `mark` |
 | `pytest tests/test_replace.py -k "word_list or listing or product_name or left_to_pass_2"` | the five known Pass 1 limits left to Pass 2 (Mark, Victor, Will) |
 | `pytest -v` | one line per test, with its name |
@@ -109,3 +115,26 @@ the names it caught, the false positives only it made and the hints it resolved.
 - `--model stub` runs Pass 1 alone
 
 Only synthetic `*.example.yaml` people files are accepted.
+
+### The hint-referee probe
+
+To compare hint referees on the labelled synthetic set `tests/fixtures/hint_probe.example.yaml`
+(68 hints: lowercase names, `HB`, `Will`/`Mark`/`Turner`, `Mark 1 prototype`, two `Victor`s):
+
+```bash
+# a local model, served on this machine only
+llama-server -m ~/models/gguf/Qwen3-8B-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 4096 -np 1 -ngl 99 --jinja
+cd operations-orchestra/example-device
+pixi run python -m anonymizer.probe --misses \
+    --referee tags:en_core_web_sm --referee llm:qwen3-8b=http://127.0.0.1:8080
+```
+
+It prints, per referee and per group, the people caught, the words kept, the verdicts on
+ambiguous entries, errors and time per call; `--json FILE` keeps every verdict. Referees:
+`fixed:person`, `fixed:word`, `tags:<spaCy pipeline>`, `llm:<label>=<url>`. An LLM url must pass
+`check_endpoint`; from the Docker image, reach a server on the host with
+`--allow host.docker.internal` and `http://host.docker.internal:8080`.
+
+First results (3 December 2026, laptop): Qwen3-8B caught 35/35 people and kept 21/31 words,
+against 28/35 and 15/31 for `en_core_web_trf`; see the last slides in
+[`docs/slides.md`](docs/slides.md) and the probe record in `dev-log/anonymizer/2026-12-03-llm-probe.md`.
