@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
 from ._yamlfile import DataFileError, YamlFile
-from .finder import LlamaFinder, _occurrences
+from .finder import LlamaSpanModel, _occurrences
 from .model import EndpointRefused, SpacyModel, SpanModel, StubModel, not_a_name
 from .types import Span
 from .wordlists import jargon_terms
@@ -190,7 +190,7 @@ def parse_finder(spec: str, allow: Iterable[str] = ()) -> tuple[str, SpanModel]:
         if not (label and eq and url):
             raise ValueError(f"finder {spec!r}: give llm:<label>=<url>")
         try:
-            return f"llm:{label}", LlamaFinder(url, allow, model=label)
+            return f"llm:{label}", LlamaSpanModel(url, allow, model=label, timeout=60, retries=0, check=False)
         except EndpointRefused as e:
             raise ValueError(f"finder {spec!r}: {e}") from e
     raise ValueError(f"finder {spec!r}: give stub, spacy:<pipeline> or llm:<label>=<url>")

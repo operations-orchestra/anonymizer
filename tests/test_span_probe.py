@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from anonymizer.finder import LlamaFinder, locate_names
+from anonymizer.finder import LlamaSpanModel, locate_names
 from anonymizer.model import SpacyModel, StubModel
 from anonymizer.probe import main
 from anonymizer.span_probe import (SpanProbeItem, parse_finder, run_span_probe, summarise_spans)
@@ -73,7 +73,7 @@ def test_time_per_record_is_reported():
 
 
 @pytest.mark.parametrize("spec, cls", [("stub", StubModel), ("spacy:en_core_web_sm", SpacyModel),
-                                       ("llm:qwen=http://127.0.0.1:8080", LlamaFinder)])
+                                       ("llm:qwen=http://127.0.0.1:8080", LlamaSpanModel)])
 def test_finder_specs(spec, cls):
     name, finder = parse_finder(spec)
     assert isinstance(finder, cls) and name == spec.split("=")[0]
