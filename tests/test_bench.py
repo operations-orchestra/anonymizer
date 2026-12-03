@@ -457,3 +457,9 @@ def test_main_runs_pass_1_over_the_slides_and_the_probe_sets(tmp_path, capsys):
 def test_main_refuses_an_unknown_setup(capsys):
     with pytest.raises(SystemExit):
         bench.main(["run", "--setup", "gpt", "--slides"])
+
+
+def test_misses_name_marks_only_for_inputs_that_have_marks():
+    item = T("Asked Smith.", expected=("Asked Smith.",))
+    lines = bench.misses(result(item, ["Asked [person]."], [[(6, 11)]]))
+    assert lines == ["got 'Asked [person].', expected 'Asked Smith.'"]

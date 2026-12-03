@@ -430,7 +430,7 @@ def misses(r: TextResult) -> list[str]:
         s = by_path[path]
         out += [f"replaced {s.raw[a:b]!r}" for a, b in s.replaced
                 if not any(t.path == path and a < t.end and t.start < b for t in r.item.targets)]
-    for s in r.strings:
+    for s in r.strings if r.item.marks else ():
         names = r.item.marks.get(s.path, ())
         out += [f"missed mark {n!r} in {s.path}" for n in dict.fromkeys(names)
                 for a, b in _occurrences(s.raw, n) if not _covered(s.raw, a, b, s.replaced)]
