@@ -1,8 +1,10 @@
 """Probe: how well each hint referee tells a person from a word (dev-plan step 19, design doc L5).
 
 The probe set is a tracked, labelled, synthetic YAML file (``tests/fixtures/hint_probe.example.yaml``).
-Each entry is one Pass 1 hint in one sentence, its candidate person, and the label ``person``,
-``word`` or ``ambiguous``. Ambiguous entries are run but not scored.
+Each entry is one Pass 1 hint in one sentence, its candidate person, the label ``person``,
+``word`` or ``ambiguous``, and its half, ``tune`` or ``held-out`` (step 25). Ambiguous entries are
+run but not scored. Each half is scored on its own: a prompt change is tried on ``tune`` and
+judged on ``held-out``, which is never read while tuning.
 
 Run it::
 
@@ -40,7 +42,8 @@ from .types import Span
 DEFAULT_SET = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "hint_probe.example.yaml"
 
 LABELS: frozenset[str] = frozenset({"person", "word", "ambiguous"})
-_REQUIRED = ("group", "sentence", "word", "candidate", "label")
+SPLITS: tuple[str, ...] = span_probe.SPLITS   # tune, held-out: the same halves as the span probe
+_REQUIRED = ("group", "split", "sentence", "word", "candidate", "label")
 
 
 class ProbeSetError(DataFileError):
@@ -50,6 +53,7 @@ class ProbeSetError(DataFileError):
 @dataclass(frozen=True)
 class ProbeItem:
     group: str          # the walkthrough case it probes
+    split: str          # tune or held-out
     sentence: str       # the text the referee reads
     word: str           # the hint as written
     candidate: str      # the person Pass 1 thinks it might be
@@ -83,6 +87,8 @@ def load_probe_set(path: os.PathLike | str) -> list[ProbeItem]:
             raise f.error(node, f"missing or empty: {', '.join(missing)}")
         if entry["label"] not in LABELS:
             raise f.error(node, f"label {entry['label']!r} is not one of {sorted(LABELS)}")
+        if entry["split"] not in SPLITS:
+            raise f.error(node, f"split {entry['split']!r} is not one of {list(SPLITS)}")
         occurrence = entry.get("occurrence", 1)
         if type(occurrence) is not int or occurrence < 1:
             raise f.error(node, "occurrence must be a whole number from 1")
@@ -90,7 +96,7 @@ def load_probe_set(path: os.PathLike | str) -> list[ProbeItem]:
         if start < 0:
             raise f.error(node, f"{entry['word']!r} (occurrence {occurrence}) is not in {entry['sentence']!r}")
         hint = Span(start, start + len(entry["word"]), entry["word"], "name", "common-word")
-        items.append(ProbeItem(entry["group"], entry["sentence"], entry["word"], entry["candidate"],
+        items.append(ProbeItem(entry["group"], entry["split"], entry["sentence"], entry["word"], entry["candidate"],
                                entry["label"], occurrence, hint))
     return items
 
@@ -137,12 +143,15 @@ def _score(outcomes: Sequence[Outcome]) -> dict:
 
 
 def summarise(outcomes: Sequence[Outcome]) -> dict:
-    """Scores per group, in first-seen order, and over ``all``: ``people`` and ``words`` are
-    ``[right, total]``; ``ambiguous`` counts the verdicts on unscored items; time is per call."""
+    """Scores per group, in first-seen order, per half (``tune``, ``held-out``) and over ``all``:
+    ``people`` and ``words`` are ``[right, total]``; ``ambiguous`` counts the verdicts on unscored
+    items; time is per call."""
     groups: dict[str, list[Outcome]] = {}
     for o in outcomes:
         groups.setdefault(o.item.group, []).append(o)
-    return {**{g: _score(os_) for g, os_ in groups.items()}, "all": _score(outcomes)}
+    halves = {h: [o for o in outcomes if o.item.split == h] for h in SPLITS}
+    return {**{g: _score(os_) for g, os_ in groups.items()},
+            **{h: _score(os_) for h, os_ in halves.items() if os_}, "all": _score(outcomes)}
 
 
 def parse_referee(spec: str, allow: Iterable[str] = ()) -> tuple[str, HintReferee]:
@@ -205,11 +214,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.misses:
             for o in outcomes:
                 if o.error or (o.item.label != "ambiguous" and o.verdict != o.item.label):
-                    print(f"   miss [{o.item.group}] {o.item.label} -> {o.verdict or o.error}: "
+                    print(f"   miss [{o.item.group}, {o.item.split}] {o.item.label} -> {o.verdict or o.error}: "
                           f"{o.item.sentence!r} ({o.item.word}, occurrence {o.item.occurrence})")
         print()
         report[name] = {"summary": summary, "items": [
-            {"group": o.item.group, "sentence": o.item.sentence, "word": o.item.word,
+            {"group": o.item.group, "split": o.item.split, "sentence": o.item.sentence, "word": o.item.word,
              "occurrence": o.item.occurrence, "label": o.item.label, "verdict": o.verdict,
              "error": o.error, "ms": o.seconds * 1000} for o in outcomes]}
     if args.json:

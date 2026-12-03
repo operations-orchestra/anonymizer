@@ -10,7 +10,7 @@ import collections
 
 import pytest
 
-from anonymizer.probe import LABELS, ProbeItem, ProbeSetError, load_probe_set
+from anonymizer.probe import LABELS, SPLITS, ProbeItem, ProbeSetError, load_probe_set
 
 
 @pytest.fixture(scope="module")
@@ -28,16 +28,51 @@ def test_each_hint_is_cut_from_its_own_sentence(items):
         assert i.sentence[i.hint.start:i.hint.end] == i.hint.text == i.word
 
 
-def test_group_sizes_follow_the_walkthrough(items):
+# Step 19's set, per group: the step 25 set holds at least twice as many in each.
+STEP19 = {"lowercase": 25, "hb": 21, "will-mark-turner": 19, "mark-1-prototype": 1, "two-victors": 2}
+
+
+def test_every_walkthrough_group_has_grown_to_twice_its_size(items):
     groups = collections.Counter(i.group for i in items)
-    assert groups == {"lowercase": 25, "hb": 21, "will-mark-turner": 19, "mark-1-prototype": 1, "two-victors": 2}
+    for g, n in STEP19.items():
+        assert groups[g] >= 2 * n, g
 
 
-def test_labels_per_group_follow_the_walkthrough(items):
+def test_every_group_holds_people_and_words(items):
     by = collections.Counter((i.group, i.label) for i in items)
-    assert by[("lowercase", "person")] == 13 and by[("lowercase", "word")] == 12
-    assert by[("hb", "person")] == 9 and by[("hb", "word")] == 12
-    assert by[("mark-1-prototype", "word")] == 1
+    for g in collections.Counter(i.group for i in items):
+        if g == "mark-1-prototype":
+            assert by[(g, "word")] >= 2 and by[(g, "person")] == 0
+            continue
+        assert by[(g, "person")] >= 2 and by[(g, "word")] >= 2, g
+
+
+# --- step 25, box 1: a held-out half -------------------------------------------------------
+
+def test_every_item_is_in_a_half(items):
+    assert {i.split for i in items} == set(SPLITS)
+
+
+def test_every_group_has_both_halves_of_about_equal_size(items):
+    by = collections.Counter((i.group, i.split) for i in items)
+    for g in collections.Counter(i.group for i in items):
+        assert by[(g, "tune")] >= 1 and by[(g, "held-out")] >= 1, g
+        assert abs(by[(g, "tune")] - by[(g, "held-out")]) <= 2, g
+
+
+def test_both_halves_hold_people_and_words(items):
+    by = collections.Counter((i.split, i.label) for i in items)
+    for split in SPLITS:
+        assert by[(split, "person")] >= 20 and by[(split, "word")] >= 20, split
+
+
+def test_a_missing_or_unknown_split_is_refused(tmp_path):
+    for split in ("", "split: test, "):
+        bad = tmp_path / "bad.example.yaml"
+        bad.write_text("# header\n- {group: g, " + split
+                       + "sentence: 'Will ran.', word: Will, candidate: Will Ames, label: person}\n")
+        with pytest.raises(ProbeSetError, match=r"bad\.example\.yaml:2: .*split"):
+            load_probe_set(bad)
 
 
 def test_the_lowercase_leaks_of_trf_are_in_the_set(items):
@@ -56,13 +91,13 @@ def test_occurrence_picks_the_second_victor(items):
 
 def test_an_invalid_label_names_file_and_line(tmp_path):
     bad = tmp_path / "bad.example.yaml"
-    bad.write_text("- {group: g, sentence: 'Will ran.', word: Will, candidate: Will Ames, label: maybe}\n")
+    bad.write_text("- {group: g, split: tune, sentence: 'Will ran.', word: Will, candidate: Will Ames, label: maybe}\n")
     with pytest.raises(ProbeSetError, match=r"bad\.example\.yaml:1: .*label"):
         load_probe_set(bad)
 
 
 def test_a_word_missing_from_its_sentence_is_refused(tmp_path):
     bad = tmp_path / "bad.example.yaml"
-    bad.write_text("- {group: g, sentence: 'Ran.', word: Will, candidate: Will Ames, label: person}\n")
+    bad.write_text("- {group: g, split: tune, sentence: 'Ran.', word: Will, candidate: Will Ames, label: person}\n")
     with pytest.raises(ProbeSetError, match="not in"):
         load_probe_set(bad)

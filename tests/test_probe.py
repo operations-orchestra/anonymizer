@@ -26,8 +26,10 @@ def test_always_person_catches_every_person_and_keeps_no_word(items):
     people = sum(i.label == "person" for i in items)
     words = sum(i.label == "word" for i in items)
     assert s["all"]["people"] == [people, people] and s["all"]["words"] == [0, words]
-    assert s["lowercase"]["people"] == [13, 13] and s["hb"]["words"] == [0, 12]
-    assert s["all"]["ambiguous"] == {"person": 2}
+    lower = sum(i.group == "lowercase" and i.label == "person" for i in items)
+    hb = sum(i.group == "hb" and i.label == "word" for i in items)
+    assert s["lowercase"]["people"] == [lower, lower] and s["hb"]["words"] == [0, hb]
+    assert s["all"]["ambiguous"] == {"person": sum(i.label == "ambiguous" for i in items)}
     assert s["all"]["errors"] == 0
 
 
@@ -44,7 +46,26 @@ def test_a_failing_call_is_counted_not_scored(items):
             return "person"
 
     s = summarise(run_probe(Flaky(), items))
-    assert s["all"]["errors"] == 21 and s["hb"]["people"] == [0, 9]
+    hb = [i for i in items if i.hint.text == "HB"]
+    assert s["all"]["errors"] == len(hb)
+    assert s["hb"]["people"] == [0, sum(i.label == "person" for i in hb if i.group == "hb")]
+
+
+def test_scores_per_half(items):
+    """Step 25, box 1: each half is scored on its own, next to the groups and ``all``."""
+    s = summarise(run_probe(FixedReferee("person"), items))
+    for split in ("tune", "held-out"):
+        half = [i for i in items if i.split == split]
+        assert s[split]["calls"] == len(half)
+        assert s[split]["people"][1] == sum(i.label == "person" for i in half)
+    assert s["tune"]["calls"] + s["held-out"]["calls"] == s["all"]["calls"]
+    assert list(s)[-3:] == ["tune", "held-out", "all"]
+
+
+def test_a_misses_line_names_the_half(capsys):
+    assert main(["--referee", "fixed:word", "--misses"]) == 0
+    out = capsys.readouterr().out
+    assert "held-out" in out and "[lowercase, tune]" in out
 
 
 def test_time_per_call_is_reported(items):
@@ -91,7 +112,8 @@ def test_main_against_a_stub_llm_writes_json(tmp_path):
         server.close()
     data = json.loads(out.read_text())
     assert data["llm:stub"]["summary"]["all"]["people"][0] == 0
-    assert len(data["llm:stub"]["items"]) == 68
+    assert len(data["llm:stub"]["items"]) == len(load_probe_set(DEFAULT_SET))
+    assert {i["split"] for i in data["llm:stub"]["items"]} == {"tune", "held-out"}
 
 
 # --- box 5: from the container to a llama-server on the host -------------------------------
