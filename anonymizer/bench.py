@@ -17,8 +17,13 @@ records come from the tracked fixtures and the test suite.
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
 from adapters.base import RawRecord
@@ -33,7 +38,8 @@ from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
 
 __all__ = ["BENCH_SETUPS", "PASS1", "BenchText", "CountingReferee", "Target", "TextResult", "bench_setup",
-           "run_text"]
+           "collect_tests", "hint_inputs", "matches_expected", "run_text", "span_inputs", "suite_inputs",
+           "toy_inputs"]
 
 PASS1 = "pass1"
 BENCH_SETUPS: tuple[str, ...] = (PASS1,) + SETUPS
@@ -83,7 +89,8 @@ class BenchText:
     roles: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
     words: Optional[frozenset[str]] = None     # None: the tracked word lists
     more: tuple[str, ...] = ()                 # further texts in the same context
-    expected: tuple[str, ...] = ()             # the accepted outputs, when the input pins one
+    expected: tuple[str, ...] = ()             # the right output of each text, when the input pins one
+                                               # (``{{a|b}}`` accepts either; ``matches_expected``)
     targets: tuple[Target, ...] = ()           # labelled stretches of the raw text
     record: Optional[RawRecord] = None         # a whole record instead of a text
     directory: Optional[PeopleDirectory] = None
@@ -148,3 +155,121 @@ def run_text(item: BenchText, setup: Setup, deadline: Optional[float] = DEFAULT_
     except Pass2Unavailable as e:
         return TextResult(item, setup.name, (), (), time.perf_counter() - t0, 0, referee.calls, type(e).__name__)
     return TextResult(item, setup.name, outputs, strings, time.perf_counter() - t0, hints, referee.calls)
+
+
+# --- expected outputs -------------------------------------------------------------------------
+
+_EITHER = re.compile(r"\{\{(.*?)\}\}", re.S)
+
+
+def matches_expected(output: str, expected: str) -> bool:
+    """``output`` is ``expected``, where each ``{{a|b|...}}`` in ``expected`` accepts any one of its
+    options at that place, and everything else is literal."""
+    parts = _EITHER.split(expected)
+    pattern = "".join(re.escape(p) if i % 2 == 0 else "(?:" + "|".join(map(re.escape, p.split("|"))) + ")"
+                      for i, p in enumerate(parts))
+    return re.fullmatch(pattern, output, re.S) is not None
+
+
+def _literal(text: str) -> Optional[str]:
+    """``text`` as an expected output; ``None`` if it holds ``{{``, which would read as options."""
+    return None if "{{" in text else text
+
+
+# --- the input sets ---------------------------------------------------------------------------
+
+SL = ("Shift leader",)
+
+
+def hint_inputs(path: Optional[os.PathLike | str] = None) -> list[BenchText]:
+    """The hint probe set (``tests/fixtures/hint_probe.example.yaml``) as inputs: each sentence with
+    its candidate alone on shift as Shift leader and the tracked word lists, so Pass 1 makes the
+    entry's hint. A hint that is not a form of the candidate's names (``HB``) is their nickname.
+    The hint is the one target, labelled ``person`` or ``word``; ambiguous entries have none."""
+    from anonymizer import probe
+    out = []
+    for n, i in enumerate(probe.load_probe_set(path or probe.DEFAULT_SET), 1):
+        given, family = i.candidate.split(" ", 1)
+        nick = () if i.word.lower() in (given.lower(), family.lower()) else (i.word,)
+        person = Person(id=1, familyname=family, givenname=given, nicknames=nick)
+        targets = () if i.label == "ambiguous" else (Target(i.hint.start, i.hint.end, i.label, i.word),)
+        out.append(BenchText("hint", str(n), i.sentence, people=(person,), roles={1: SL}, targets=targets,
+                             group=i.group, note=i.split))
+    return out
+
+
+def span_inputs(path: Optional[os.PathLike | str] = None) -> list[BenchText]:
+    """The span probe set (``tests/fixtures/span_probe.example.yaml``) as inputs: nobody on shift
+    (its people are the ones Pass 1 cannot know), the tracked word lists; every labelled person and
+    word occurrence is a target."""
+    from anonymizer import span_probe
+    out = []
+    for n, i in enumerate(span_probe.load_span_set(path or span_probe.DEFAULT_SPAN_SET), 1):
+        targets = tuple(Target(a, b, label, name) for a, b, label, name in i.targets)
+        out.append(BenchText("span", str(n), i.text, targets=targets, group=i.group, note=i.split))
+    return out
+
+
+def toy_inputs(toy_set: os.PathLike | str, people: os.PathLike | str,
+               overlay: Optional[os.PathLike | str] = None) -> list[BenchText]:
+    """Every record of a toy set (``orchestra synth --people``), against its shift list, with the
+    generator's marks per string (``toy``)."""
+    from anonymizer import toy
+    out_dir = Path(toy_set)
+    directory, shifts = toy.load_context(out_dir, people, overlay)
+    marks = toy._marks(out_dir / toy.MARKS_FILE)
+    out = []
+    for r in toy.load_records(out_dir / toy.RECORDS_FILE):
+        mine = {path: tuple(names) for (src, nid, path), names in marks.items() if (src, nid) == (r.source, r.native_id)}
+        out.append(BenchText("toy", f"{r.source}/{r.native_id}", r.text, record=r, directory=directory,
+                             shifts=shifts, marks=mine, group=r.source))
+    return out
+
+
+def collect_tests(out: os.PathLike | str, tests: Optional[os.PathLike | str] = None) -> int:
+    """Run the test suite with ``bench_capture`` in a fresh process, writing every text it runs
+    through Pass 1 to ``out``. Returns pytest's exit code."""
+    tests = Path(tests) if tests else Path(__file__).resolve().parents[1] / "tests"
+    cmd = [sys.executable, "-m", "pytest", str(tests), "-q", "-p", "no:cacheprovider",
+           "-p", "anonymizer.bench_capture", f"--bench-capture={out}"]
+    return subprocess.run(cmd, check=False).returncode
+
+
+def _person_from(d: dict) -> Person:
+    return Person(**{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()})
+
+
+def suite_inputs(path: os.PathLike | str) -> list[BenchText]:
+    """The texts the test suite runs through Pass 1 (``collect_tests``), each once, in its test's
+    context. A text whose test built its variants by hand is left out (no people to rebuild them
+    from). ``expected`` is the output the test's own run gave, when every test running that text
+    in that context agrees on one; ``group`` is how the test ran it (``facade``, ``pass1``,
+    ``match``) and, for ``facade``, with which finder and referee."""
+    seen: dict[tuple, dict] = {}
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        c = json.loads(line)
+        if c.get("people") is None or not c.get("text"):
+            continue
+        roles = c["roles"] or {}
+        key = (c["text"], json.dumps(c["people"], sort_keys=True), json.dumps(roles, sort_keys=True),
+               json.dumps(c["words"]))
+        group = c["kind"] if c["kind"] != "facade" else f"facade {c['setup']}"
+        if key not in seen:
+            seen[key] = {**c, "roles": roles, "group": group, "expect": {c["expected"]} - {None}, "tests": [c["test"]]}
+        else:
+            s = seen[key]
+            s["expect"] |= {c["expected"]} - {None}
+            s["tests"].append(c["test"])
+            if s["kind"] == "match" and c["kind"] != "match":
+                s["kind"], s["group"] = c["kind"], group
+    out = []
+    for n, c in enumerate(seen.values(), 1):
+        expected = _literal(next(iter(c["expect"]))) if len(c["expect"]) == 1 else None
+        words = None if c["words"] == "default" else frozenset(c["words"])
+        out.append(BenchText("tests", f"t{n}", c["text"], people=tuple(_person_from(p) for p in c["people"]),
+                             roles={int(k): tuple(v) for k, v in c["roles"].items()}, words=words,
+                             expected=(expected,) if expected is not None else (), group=c["group"],
+                             note=c["tests"][0]))
+    return out

@@ -59,7 +59,7 @@ from anonymizer.setups import DEFAULT_LLM_URL, SETUPS, load_setup
 from anonymizer.shiftlist import ShiftList
 
 __all__ = ["DEFAULT_MODEL", "DEFAULT_SETUP", "MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "ToyReport", "apply_marks",
-           "load_records", "load_model", "load_referee", "main", "report", "run"]
+           "load_context", "load_records", "load_model", "load_referee", "main", "report", "run"]
 
 RECORDS_FILE = "source/raw_text/records.jsonl"
 SHIFTLIST_DIR = "source/shiftlist.example"
@@ -139,8 +139,11 @@ def apply_marks(audit_dir: os.PathLike | str, marks: os.PathLike | str) -> int:
     return len(entries)
 
 
-def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathLike | str],
-                model: SpanModel, referee: HintReferee) -> Pass1Anonymizer:
+def load_context(toy_set: os.PathLike | str, people: os.PathLike | str,
+                 overlay: Optional[os.PathLike | str] = None) -> tuple[YamlPeopleDirectory, ShiftList]:
+    """The people directory and the shift list of a toy set, copying the tracked on-call example
+    into it first when it has none."""
+    out = Path(toy_set)
     _check_example(people)
     if overlay is not None:
         _check_example(overlay)
@@ -150,7 +153,12 @@ def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathL
             raise FileNotFoundError(f"{EXAMPLE_ONCALL}: the tracked on-call example is missing; "
                                     f"put an on-call list in {out / ONCALL_DIR}")
         shutil.copytree(EXAMPLE_ONCALL, out / ONCALL_DIR)
-    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR), model, referee)
+    return directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR)
+
+
+def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathLike | str],
+                model: SpanModel, referee: HintReferee) -> Pass1Anonymizer:
+    return Pass1Anonymizer(*load_context(out, people, overlay), model, referee)
 
 
 def run(toy_set: os.PathLike | str, people: os.PathLike | str, overlay: Optional[os.PathLike | str] = None,

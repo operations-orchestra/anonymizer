@@ -160,3 +160,206 @@ def test_a_record_through_the_whole_anonymizer(directory, shifts):
                          json.dumps({"by": "[DQM shifter]", "run": 7}, ensure_ascii=False))
     assert [s.path for s in r.strings] == ["/text", "/fields/by"]
     assert (r.hints, r.referee_calls) == (1, 1)
+
+
+# --- box 2: the input sets ----------------------------------------------------------------------
+
+from anonymizer import bench, bench_slides, toy as toy_mod             # noqa: E402
+from anonymizer.probe import load_probe_set                            # noqa: E402
+from anonymizer.span_probe import load_span_set                        # noqa: E402
+
+
+@pytest.mark.parametrize("output, expected, ok", [
+    ("Asked [person].", "Asked [person].", True),
+    ("Asked [person]!", "Asked [person].", False),
+    ("Asked Mr. [person] about it.", "Asked {{Mr. [person]|[person]}} about it.", True),
+    ("Asked [person] about it.", "Asked {{Mr. [person]|[person]}} about it.", True),
+    ("Asked Mr. H. about it.", "Asked {{Mr. [person]|[person]}} about it.", False),
+    ('ok {"by": "[person]"}', 'ok {"by": "[person]"}', True),
+])
+def test_an_expected_output_may_accept_alternatives(output, expected, ok):
+    assert bench.matches_expected(output, expected) is ok
+
+
+def test_the_hint_probe_set_becomes_one_input_per_entry(fixture_path):
+    entries = load_probe_set(fixture_path("hint_probe.example.yaml"))
+    inputs = bench.hint_inputs(fixture_path("hint_probe.example.yaml"))
+    assert len(inputs) == len(entries)
+    for e, i in zip(entries, inputs):
+        assert i.text == e.sentence and i.group == e.group and i.note == e.split
+        assert [(t.start, t.end, t.label) for t in i.targets] == \
+            ([] if e.label == "ambiguous" else [(e.hint.start, e.hint.end, e.label)])
+        assert i.roles == {1: ("Shift leader",)} and i.words is None
+
+
+def test_a_hint_that_is_not_a_name_form_is_the_candidates_nickname(fixture_path):
+    hb = next(i for i in bench.hint_inputs(fixture_path("hint_probe.example.yaml")) if i.group == "hb")
+    assert hb.people[0].nicknames == ("HB",)
+    will = next(i for i in bench.hint_inputs(fixture_path("hint_probe.example.yaml")) if "Will" in i.text)
+    assert will.people[0].nicknames == ()
+
+
+def test_pass_1_makes_the_hint_of_every_hint_probe_entry_but_three_kinds(fixture_path):
+    """The people on shift are built so Pass 1 makes the entry's hint. Three kinds Pass 1 decides
+    alone: a short lower-case name (``pat``, matched only as written: left), ``Turner`` (not in the
+    word lists: replaced) and a capitalised name before a number (``Mark 1``, Q60 b: left)."""
+    p = bench_setup("pass1")
+    alone = set()
+    for i in bench.hint_inputs(fixture_path("hint_probe.example.yaml")):
+        if run_text(i, p).hints == 0:
+            alone.add(i.people[0].nicknames[0] if i.people[0].nicknames else
+                      next(w for w in (i.people[0].givenname, i.people[0].familyname) if w.lower() in i.text.lower()))
+    assert alone == {"Pat", "Turner", "Mark"}
+
+
+def test_the_span_probe_set_has_nobody_on_shift_and_every_label_as_a_target(fixture_path):
+    entries = load_span_set(fixture_path("span_probe.example.yaml"))
+    inputs = bench.span_inputs(fixture_path("span_probe.example.yaml"))
+    assert len(inputs) == len(entries)
+    for e, i in zip(entries, inputs):
+        assert i.people == () and i.text == e.text
+        assert [(t.start, t.end, t.label, t.name) for t in i.targets] == list(e.targets)
+
+
+def test_pass_1_alone_catches_no_span_probe_person(fixture_path):
+    for i in bench.span_inputs(fixture_path("span_probe.example.yaml")):
+        r = run_text(i, bench_setup("pass1"))
+        assert not any(a <= t.start and t.end <= b for a, b in r.strings[0].replaced for t in i.targets
+                       if t.label == "person"), i.text
+
+
+@pytest.fixture(scope="module")
+def slides(directory, shifts):
+    return bench_slides.slide_inputs(directory, shifts)
+
+
+def test_every_slide_row_has_a_right_output_per_text(slides):
+    assert len(slides) >= 60
+    assert len({i.id for i in slides}) == len(slides)
+    for i in slides:
+        n = 1 + len(i.more) if i.record is None else 1 + bool(i.record.fields)
+        assert len(i.expected) == n, i.id
+
+
+@pytest.mark.parametrize("row", ["1.1", "1.2", "1.3", "2.3", "3.1", "6.3", "7.4", "9.7", "10.1", "9.6"])
+def test_pass_1_alone_gets_the_rows_it_is_responsible_for(slides, row):
+    i = next(s for s in slides if s.id == row)
+    r = run_text(i, bench_setup("pass1"))
+    assert all(bench.matches_expected(o, e) for o, e in zip(r.outputs, i.expected)), r.outputs
+
+
+@pytest.mark.parametrize("row", ["1.4", "1.5", "5.1", "8.2", "K.1"])
+def test_pass_1_alone_misses_the_rows_left_to_pass_2(slides, row):
+    i = next(s for s in slides if s.id == row)
+    r = run_text(i, bench_setup("pass1"))
+    assert not all(bench.matches_expected(o, e) for o, e in zip(r.outputs, i.expected))
+
+
+TOY = [("1", EVENING, "Mark confirmed. Thanks to Mohammad for checking.", ["Mark", "Mohammad"], {}),
+       ("2", EVENING, "ok", [], {"by": "Mohammad"})]
+
+
+@pytest.fixture
+def toy_set(tmp_path, fixture_path):
+    import shutil
+    raw = tmp_path / "source" / "raw_text"
+    raw.mkdir(parents=True)
+    lines, marks = [], []
+    for nid, t, text, marked, fields in TOY:
+        lines.append({"source": "elog", "native_id": nid, "t_event": t, "t_recorded": t, "fields": fields,
+                      "text": text, "author": None, "parts": [], "attachments": []})
+        marks.append({"native_id": nid, "source": "elog", "marked": marked})
+        if fields:
+            marks.append({"native_id": nid, "source": "elog", "path": "/fields/by", "marked": ["Mohammad"]})
+    (raw / "records.jsonl").write_text("".join(json.dumps(l) + "\n" for l in lines))
+    (tmp_path / "marks.jsonl").write_text("".join(json.dumps(m) + "\n" for m in marks))
+    shutil.copytree(fixture_path("shiftlist.example"), tmp_path / "source" / "shiftlist.example")
+    return tmp_path
+
+
+def test_a_toy_set_becomes_one_record_input_per_record_with_its_marks(toy_set, fixture_path):
+    inputs = bench.toy_inputs(toy_set, fixture_path("people.example.yaml"), fixture_path("people.overlay.example.yaml"))
+    assert [i.id for i in inputs] == ["elog/1", "elog/2"]
+    assert inputs[0].marks == {"/text": ("Mark", "Mohammad")}
+    assert inputs[1].marks == {"/text": (), "/fields/by": ("Mohammad",)}
+    r = run_text(inputs[1], bench_setup("pass1"))
+    assert r.outputs[1] == json.dumps({"by": "[DQM shifter]"})
+
+
+CAPTURED_TEST = '''
+from anonymizer.anonymizer import Pass1Anonymizer
+from anonymizer.matcher import match
+from anonymizer.model import StubModel
+from anonymizer.people import Person
+from anonymizer.referee import FixedReferee
+from anonymizer.replace import pass1
+from anonymizer.variants import variants
+
+WILL = Person(id=7, familyname="Turner", givenname="Will")
+
+class D:
+    def get(self, i):
+        return WILL
+
+def test_matcher_only():
+    m = match("Asked Will.", variants([WILL], frozenset({"will"})), frozenset({"will"}))
+    assert m.replaced
+
+def test_pass1():
+    vs = variants([WILL])
+    r = pass1("Will ran.", match("Will ran.", vs), {7: ("Shift leader",)})
+    assert r.text == "Will ran."
+
+def test_facade():
+    a = Pass1Anonymizer(D(), None, StubModel(), FixedReferee("person"), words=frozenset({"will"}))
+    from anonymizer.anonymizer import _Counts
+    out, _ = a._rewrite("Will ran.", a._variants([7]), {7: ("Shift leader",)}, _Counts())
+    assert out == "[Shift leader] ran."
+
+def test_hand_made_variants():
+    vs = [v for v in variants([WILL])]
+    assert match("Asked Will.", vs).replaced
+
+def test_failing():
+    match("Asked Will.", variants([WILL]))
+    assert False
+'''
+
+
+def test_the_capture_plugin_records_each_text_with_its_context(pytester):
+    pytester.makepyfile(test_captured=CAPTURED_TEST)
+    out = pytester.path / "capture.jsonl"
+    pytester.runpytest_subprocess("-p", "anonymizer.bench_capture", f"--bench-capture={out}", "-p", "no:cacheprovider")
+    caps = [json.loads(l) for l in out.read_text().splitlines()]
+    by = {c["test"].split("::")[1]: c for c in caps}
+    assert set(by) == {"test_matcher_only", "test_pass1", "test_facade", "test_hand_made_variants"}
+    assert by["test_matcher_only"]["kind"] == "match" and by["test_matcher_only"]["words"] == ["will"]
+    assert by["test_matcher_only"]["expected"] is None
+    assert by["test_pass1"]["kind"] == "pass1" and by["test_pass1"]["roles"] == {"7": ["Shift leader"]}
+    assert by["test_pass1"]["words"] == "default" and by["test_pass1"]["expected"] == "Will ran."
+    assert by["test_facade"]["kind"] == "facade" and by["test_facade"]["expected"] == "[Shift leader] ran."
+    assert by["test_facade"]["setup"] == "StubModel+FixedReferee:person"
+    assert by["test_facade"]["people"][0]["givenname"] == "Will"
+    assert by["test_hand_made_variants"]["people"] is None
+
+
+def test_captured_texts_become_inputs_once_each(tmp_path):
+    will = {"id": 7, "familyname": "Turner", "givenname": "Will", "emails": [], "logins": [], "nicknames": [],
+            "spellings": [], "aliases": []}
+    lines = [
+        {"test": "a", "kind": "pass1", "text": "Will ran.", "people": [will], "roles": {"7": ["Shift leader"]},
+         "words": "default", "expected": "Will ran.", "setup": None},
+        {"test": "b", "kind": "pass1", "text": "Will ran.", "people": [will], "roles": {"7": ["Shift leader"]},
+         "words": "default", "expected": "Will ran.", "setup": None},
+        {"test": "c", "kind": "facade", "text": "Will ran.", "people": [will], "roles": {"7": ["Shift leader"]},
+         "words": ["will"], "expected": "[Shift leader] ran.", "setup": "StubModel+FixedReferee:person"},
+        {"test": "d", "kind": "match", "text": "Asked Will.", "people": None, "roles": None, "words": "default",
+         "expected": None, "setup": None},
+    ]
+    path = tmp_path / "c.jsonl"
+    path.write_text("".join(json.dumps(l) + "\n" for l in lines))
+    inputs = bench.suite_inputs(path)
+    assert [(i.text, i.words, i.expected, i.group) for i in inputs] == [
+        ("Will ran.", None, ("Will ran.",), "pass1"),
+        ("Will ran.", frozenset({"will"}), ("[Shift leader] ran.",), "facade StubModel+FixedReferee:person")]
+    assert inputs[0].roles == {7: ("Shift leader",)} and inputs[0].people[0].givenname == "Will"
