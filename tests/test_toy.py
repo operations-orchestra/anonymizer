@@ -243,3 +243,44 @@ def test_an_unknown_setup_is_refused_by_the_toy(toy_set, people):
 
 def test_the_default_model_of_the_toy_is_the_transformer_pipeline():
     assert toy.DEFAULT_MODEL == "en_core_web_trf"
+
+
+# --- step 26, box 2: names in field values, marked with their path, scored with the text ---
+
+def _add_field_record(toy_set, marks=True):
+    rec = toy_set / toy.RECORDS_FILE
+    line = {"source": "elog", "native_id": "6", "t_event": MORNING, "t_recorded": MORNING,
+            "fields": {"shift": {"checks": [{"by": "Jane Doe", "status": "ok"}]}, "note": "Ask Smith"},
+            "text": "HB hot towers.", "author": "jdoe", "parts": [], "attachments": []}
+    rec.write_text(rec.read_text() + json.dumps(line) + "\n")
+    lines = [("/text", []), ("/fields/shift/checks/0/by", ["Jane Doe"]), ("/fields/shift/checks/0/status", []),
+             ("/fields/note", ["Smith"])]
+    if marks:
+        (toy_set / "marks.jsonl").write_text((toy_set / "marks.jsonl").read_text() + "".join(
+            json.dumps({"native_id": "6", "source": "elog", "path": p, "marked": m, "wrongly_replaced": []}) + "\n"
+            for p, m in lines))
+
+
+def test_field_marks_fill_the_sample_by_path_and_are_scored(toy_set, people):
+    _add_field_record(toy_set)
+    score = toy.run(toy_set, *people, model="stub")
+    entries = {(e["native_id"], e["path"]): e
+               for e in map(json.loads, (toy_set / "audit" / "sample.jsonl").read_text().splitlines())}
+    assert entries["6", "/fields/shift/checks/0/by"]["marked"] == ["Jane Doe"]
+    assert entries["6", "/fields/note"]["marked"] == ["Smith"]
+    assert entries["2", "/text"]["marked"] == ["Mark", "Mohammad"]      # a marks line with no path is the text
+    assert (score.records, score.strings, score.marked, score.covered) == (5, 8, 6, 3)   # Smith missed too
+    assert (score.replacements, score.wrong) == (4, 1)
+
+
+def test_a_sampled_field_without_marks_stops_scoring(toy_set, people):
+    _add_field_record(toy_set, marks=False)
+    with pytest.raises(ValueError, match="no marks"):
+        toy.run(toy_set, *people, model="stub")
+
+
+def test_the_report_counts_misses_in_fields(toy_set, people):
+    _add_field_record(toy_set)
+    r = toy.report(toy_set, *people, model="stub")
+    assert ("elog", "6", "Smith") in r.misses and ("elog", "6", "Jane Doe") not in r.misses
+    assert r.marked == 6

@@ -197,6 +197,21 @@ def test_a_pass2_span_over_a_token_is_clipped_before_it_is_mapped_back(directory
     assert [text[a:b] for a, b in t.replaced] == ["Jane Doe", "and Smith"]
 
 
+def test_trace_gives_each_field_string_its_path_and_stretches(directory, shifts):
+    fields = {"shift": {"checks": [{"by": "Jane Doe"}, "ok"]}, "run": 7, "note": "jdoe paged Smith"}
+    t = Pass1Anonymizer(directory, shifts, model=FakeModel("Smith"), referee=KEEP).trace(record("HB.", fields=fields))
+    got = {s.path: (s.anonymized, [s.raw[a:b] for a, b in s.replaced]) for s in t.fields}
+    assert got == {"/fields/shift/checks/0/by": ("[DQM shifter/DCS shifter]", ["Jane Doe"]),
+                   "/fields/shift/checks/1": ("ok", []),
+                   "/fields/note": ("[DQM shifter/DCS shifter] paged [person]", ["jdoe", "Smith"])}
+    assert t.anonymized.record.fields["shift"]["checks"][0]["by"] == "[DQM shifter/DCS shifter]"
+
+
+def test_a_field_key_is_escaped_in_its_path(directory, shifts):
+    t = Pass1Anonymizer(directory, shifts, StubModel(), referee=KEEP).trace(record(fields={"a/b": {"c~d": "x"}}))
+    assert [s.path for s in t.fields] == ["/fields/a~1b/c~0d"]
+
+
 # --- box 6: Anonymizer.audit anonymizes, samples and exports for review ---
 
 def test_audit_writes_the_sample_for_review(anon, tmp_path):
@@ -272,12 +287,14 @@ def test_synthetic_records_end_to_end(directory, shifts, tmp_path):
     marks = {"1": ["Jane Doe", "Li Hua Yu"], "2": ["Mark", "Mohammad"], "3": ["Mark"],
              "4": ["Pieter van der Berg", "Li Hua Yu"], "5": ["Jane Doe"]}
     entries = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines()]
+    field_marks = {("1", "/fields/shifter"): ["Li Hua Yu"]}                  # step 26: fields are audited
+    assert [(e["native_id"], e["path"]) for e in entries if e["path"] != "/text"] == list(field_marks)
     for e in entries:
-        e["marked"] = marks[e["native_id"]]
+        e["marked"] = marks[e["native_id"]] if e["path"] == "/text" else field_marks[e["native_id"], e["path"]]
     path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
     s = score(tmp_path / "audit")
-    assert (s.records, s.marked, s.covered) == (5, 8, 6)                     # Mark in 3, Jane Doe in 5 missed
-    assert (s.replacements, s.wrong) == (7, 0)                         # 6 names and 1 e-mail, text only
+    assert (s.records, s.strings, s.marked, s.covered) == (5, 6, 9, 7)      # Mark in 3, Jane Doe in 5 missed
+    assert (s.replacements, s.wrong) == (8, 0)                         # 7 names and 1 e-mail
 
 
 # --- step 13, box 8: on-call experts are matched like people on shift (Q24) ---

@@ -25,13 +25,13 @@ from adapters.base import RawRecord
 
 from anonymizer import Anonymized
 from anonymizer import audit as _audit
-from anonymizer.audit import Traced
+from anonymizer.audit import Traced, TracedString
 from anonymizer.matcher import match, role_token
 from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.people import PeopleDirectory
 from anonymizer.referee import HintReferee, run_referee
 from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern
-from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original, token_stretches
+from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_paths, strip_author, to_original, token_stretches
 from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
 from anonymizer.variants import Variant, variants
@@ -152,10 +152,17 @@ class Pass1Anonymizer:
         stripped, author_role = strip_author(record, at_recorded, [v for v in vs if v.person_id in at_recorded])
         counts = _Counts()
         text, replaced = self._rewrite(record.text, vs, roles, counts)
-        fields = rewrite_fields(record.fields, lambda s: self._rewrite(s, vs, roles, counts)[0])
+        traced: list[TracedString] = []
+
+        def field(path: str, raw: str) -> str:
+            final, stretches = self._rewrite(raw, vs, roles, counts)
+            traced.append(TracedString(path, raw, final, stretches))
+            return final
+
+        fields = rewrite_paths(record.fields, field)
         out = dataclasses.replace(stripped, text=text, fields=fields)
         anonymized = Anonymized(out, author_role, counts.replaced, counts.removed, counts.found_by_model)
-        return Traced(record, anonymized, replaced, counts.unresolved_hints)
+        return Traced(record, anonymized, replaced, counts.unresolved_hints, tuple(traced))
 
     def anonymize(self, record: RawRecord) -> Anonymized:
         """Both passes on ``record``. Raises ``Pass2Unavailable`` when Pass 2 fails (Q16)."""

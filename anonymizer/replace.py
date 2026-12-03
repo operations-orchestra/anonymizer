@@ -40,7 +40,7 @@ from anonymizer.normalise import normalise
 from anonymizer.types import Pass1Result, Span
 from anonymizer.variants import Variant
 
-__all__ = ["author_role", "clip", "pass1", "pass1_edits", "pass2", "resolve_hints", "rewrite_fields", "strip_author",
+__all__ = ["author_role", "clip", "pass1", "pass1_edits", "pass2", "resolve_hints", "rewrite_fields", "rewrite_paths", "strip_author",
            "to_original", "token_stretches"]
 
 Roles = Mapping[int, tuple[str, ...]]
@@ -187,12 +187,22 @@ def pass2(result: Pass1Result, spans: Iterable[Span], roles: Roles,
 def rewrite_fields(value: Any, rewrite: Callable[[str], str]) -> Any:
     """A copy of ``value`` with ``rewrite`` applied to every string in it, at any depth of dicts
     (values only), lists and tuples. ``value`` itself is left unchanged."""
+    return rewrite_paths(value, lambda _, s: rewrite(s))
+
+
+def _pointer_token(key: Any) -> str:
+    return str(key).replace("~", "~0").replace("/", "~1")
+
+
+def rewrite_paths(value: Any, rewrite: Callable[[str, str], str], path: str = "/fields") -> Any:
+    """``rewrite_fields``, with ``rewrite`` also given each string's path: a JSON Pointer
+    (RFC 6901) from the record, ``/fields/<key>/<index>/…``, ``~`` and ``/`` in keys escaped."""
     if isinstance(value, str):
-        return rewrite(value)
+        return rewrite(path, value)
     if isinstance(value, dict):
-        return {k: rewrite_fields(v, rewrite) for k, v in value.items()}
+        return {k: rewrite_paths(v, rewrite, f"{path}/{_pointer_token(k)}") for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return type(value)(rewrite_fields(v, rewrite) for v in value)
+        return type(value)(rewrite_paths(v, rewrite, f"{path}/{i}") for i, v in enumerate(value))
     return value
 
 

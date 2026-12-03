@@ -2,11 +2,13 @@
 
 1. ``sample``: a seeded random sample of the anonymized records, stratified by ``source``, plus
    records whose Pass 1 hints Pass 2 left unresolved, up to a cap (Q17).
-2. ``export``: one JSONL line per sampled record, holding its raw and anonymized text, into a
-   git-ignored ``audit/`` folder on the machine that holds the raw records (Q18, Q19). Reviewers
-   fill ``marked`` (the names they find in the raw text) and ``wrongly_replaced``.
-3. ``score``: recall (go/no-go) and over-redaction (reported only) from the reviewed file. Only
-   these aggregates are printed; the file itself never leaves the machine.
+2. ``export``: one JSONL line per string of each sampled record, its free text and then every
+   string value in ``fields``, each with its ``path`` (a JSON Pointer: ``/text``,
+   ``/fields/shift/checks/0/by``), its raw and anonymized text and its own replaced stretches,
+   into a git-ignored ``audit/`` folder on the machine that holds the raw records (Q18, Q19).
+   Reviewers fill ``marked`` (the names they find in that raw string) and ``wrongly_replaced``.
+3. ``score``: recall (go/no-go) and over-redaction (reported only) over every line of the
+   reviewed file. Only these aggregates are printed; the file itself never leaves the machine.
 
 In toy experiments the synthetic generator writes the names it inserted as ``marked``, in the
 same format, so ``score`` runs unchanged (Q20).
@@ -25,10 +27,22 @@ from adapters.base import RawRecord
 
 from anonymizer import Anonymized
 
-__all__ = ["AUDIT_DIR", "SAMPLE_FILE", "AuditScore", "Traced", "export", "sample", "score"]
+__all__ = ["AUDIT_DIR", "SAMPLE_FILE", "TEXT_PATH", "AuditScore", "Traced", "TracedString", "export",
+           "sample", "score"]
 
 AUDIT_DIR = "audit"           # git-ignored in every repository (Q19)
 SAMPLE_FILE = "sample.jsonl"
+TEXT_PATH = "/text"           # the path of the free text; a line without a path is the text
+
+
+@dataclass(frozen=True)
+class TracedString:
+    """One string of a record through the anonymizer: the text, or a string value in ``fields``."""
+
+    path: str                               # JSON Pointer from the record: /text, /fields/shift/by
+    raw: str
+    anonymized: str
+    replaced: tuple[tuple[int, int], ...]   # stretches of raw replaced by either pass, [start, end)
 
 
 @dataclass(frozen=True)
@@ -39,6 +53,13 @@ class Traced:
     anonymized: Anonymized
     replaced: tuple[tuple[int, int], ...]   # stretches of raw.text replaced by either pass, [start, end)
     unresolved_hints: int                   # Pass 1 hints, in the text and fields, no Pass 2 span covers
+    fields: tuple[TracedString, ...] = ()   # every string value in raw.fields, in traversal order
+
+    @property
+    def strings(self) -> tuple[TracedString, ...]:
+        """The text, then every field string: what the audit exports, one line each."""
+        text = TracedString(TEXT_PATH, self.raw.text, self.anonymized.record.text, self.replaced)
+        return (text, *self.fields)
 
 
 def _key(t: Traced) -> tuple[str, str]:
@@ -78,14 +99,15 @@ def sample(records: Sequence[Traced], n: int = 200, seed: int = 0, hint_cap: int
     return sorted(chosen, key=_key)
 
 
-def _entry(t: Traced) -> dict:
-    return {"native_id": t.raw.native_id, "source": t.raw.source, "raw": t.raw.text,
-            "anonymized": t.anonymized.record.text, "replaced": [list(r) for r in t.replaced],
+def _entry(t: Traced, s: TracedString) -> dict:
+    return {"native_id": t.raw.native_id, "source": t.raw.source, "path": s.path, "raw": s.raw,
+            "anonymized": s.anonymized, "replaced": [list(r) for r in s.replaced],
             "marked": [], "wrongly_replaced": []}
 
 
 def export(records: Sequence[Traced], dir: os.PathLike | str) -> Path:
-    """Write ``records`` to ``dir/sample.jsonl``, one JSON object per line, for review (Q18).
+    """Write ``records`` to ``dir/sample.jsonl`` for review (Q18): one JSON object per line and
+    per string, the text first, then each field string (``Traced.strings``).
 
     The file holds raw text, so it goes only into a folder named ``audit`` (git-ignored, Q19),
     readable by its owner only, and never over an existing sample, which may hold reviews.
@@ -101,7 +123,8 @@ def export(records: Sequence[Traced], dir: os.PathLike | str) -> Path:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # FileExistsError if present
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         for t in records:
-            f.write(json.dumps(_entry(t), ensure_ascii=False) + "\n")
+            for s in t.strings:
+                f.write(json.dumps(_entry(t, s), ensure_ascii=False) + "\n")
     path.chmod(0o600)
     return path
 
@@ -110,11 +133,12 @@ def export(records: Sequence[Traced], dir: os.PathLike | str) -> Path:
 class AuditScore:
     """The aggregates of a reviewed sample: the only numbers that leave the machine (Q19)."""
 
-    records: int
+    records: int         # distinct (source, native_id)
     marked: int          # occurrences in the raw text of the names reviewers marked
     covered: int         # of those, the ones a replaced stretch covers entirely
     replacements: int    # replaced stretches, both passes
     wrong: int           # of those, the ones reviewers listed as wrongly replaced
+    strings: int         # lines scored: the text and each field string of every record
 
     @property
     def recall(self) -> Optional[float]:
@@ -129,7 +153,7 @@ class AuditScore:
     def __str__(self) -> str:
         def ratio(x: Optional[float]) -> str:
             return "n/a" if x is None else f"{x:.3f}"
-        return (f"audit of {self.records} records: recall {ratio(self.recall)} "
+        return (f"audit of {self.records} records ({self.strings} strings): recall {ratio(self.recall)} "
                 f"({self.covered}/{self.marked} marked occurrences); over-redaction "
                 f"{ratio(self.over_redaction)} ({self.wrong}/{self.replacements} replacements)")
 
@@ -146,7 +170,8 @@ def _covered(raw: str, a: int, b: int, replaced: Sequence[tuple[int, int]]) -> b
 
 
 def score(dir: os.PathLike | str) -> AuditScore:
-    """Recall and over-redaction of the reviewed ``dir/sample.jsonl`` (Q18).
+    """Recall and over-redaction of the reviewed ``dir/sample.jsonl`` (Q18), over every line:
+    the text and each field string are scored alike, each against its own replaced stretches.
 
     Recall: the fraction of occurrences of the ``marked`` names in the raw text that a replaced
     stretch covers. Over-redaction: the fraction of replaced stretches whose raw text is listed
@@ -155,7 +180,8 @@ def score(dir: os.PathLike | str) -> AuditScore:
     error gives the line number only, never the text.
     """
     path = Path(dir) / SAMPLE_FILE
-    records = marked = covered = replacements = wrong = 0
+    keys: set[tuple[str, str]] = set()
+    strings = marked = covered = replacements = wrong = 0
     with open(path, encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
             if not line.strip():
@@ -163,7 +189,8 @@ def score(dir: os.PathLike | str) -> AuditScore:
             entry = json.loads(line)
             raw = entry["raw"]
             replaced = [tuple(r) for r in entry["replaced"]]
-            records += 1
+            keys.add((entry["source"], entry["native_id"]))
+            strings += 1
             for name in set(filter(None, entry["marked"])):
                 found = list(_occurrences(raw, name))
                 if not found:
@@ -176,4 +203,4 @@ def score(dir: os.PathLike | str) -> AuditScore:
                 raise ValueError(f"{path} line {line_no}: a wrongly replaced entry matches no replaced stretch")
             replacements += len(texts)
             wrong += sum(t in listed for t in texts)
-    return AuditScore(records, marked, covered, replacements, wrong)
+    return AuditScore(len(keys), marked, covered, replacements, wrong, strings)

@@ -11,14 +11,16 @@ import pytest
 from adapters.base import RawRecord
 
 from anonymizer import Anonymized
-from anonymizer.audit import SAMPLE_FILE, AuditScore, Traced, export, sample, score
+from anonymizer.audit import SAMPLE_FILE, AuditScore, Traced, TracedString, export, sample, score
 
 
-def traced(source, i, hints=0, text="x", anonymized_text=None, replaced=()):
+def traced(source, i, hints=0, text="x", anonymized_text=None, replaced=(), fields=()):
+    """``fields``: (path, raw, anonymized, replaced) for each field string."""
     raw = RawRecord(source=source, native_id=str(i), t_event=0, t_recorded=0, text=text)
     out = RawRecord(source=source, native_id=str(i), t_event=0, t_recorded=0,
                     text=text if anonymized_text is None else anonymized_text)
-    return Traced(raw, Anonymized(out, None, 0, 0, 0), tuple(replaced), hints)
+    return Traced(raw, Anonymized(out, None, 0, 0, 0), tuple(replaced), hints,
+                  tuple(TracedString(p, r, a, tuple(map(tuple, x))) for p, r, a, x in fields))
 
 
 def population(elog=60, downtime=30, runcontrol=10, hinted=()):
@@ -86,17 +88,17 @@ def test_n_must_not_be_negative():
 
 # --- box 4: one JSONL line per record, into a git-ignored audit/ folder (Q18, Q19) ---
 
-def test_export_writes_one_line_per_record(tmp_path):
+def test_export_writes_one_line_per_string(tmp_path):
     s = [traced("elog", 1, text="Called Jane Doe.", anonymized_text="Called [HCAL DOC].", replaced=[(7, 15)]),
          traced("downtime", 2, text="José paged", anonymized_text="[person] paged", replaced=[(0, 4)])]
     path = export(s, tmp_path / "audit")
     assert path == tmp_path / "audit" / SAMPLE_FILE
     lines = path.read_text(encoding="utf-8").splitlines()
     assert [json.loads(l) for l in lines] == [
-        {"native_id": "1", "source": "elog", "raw": "Called Jane Doe.", "anonymized": "Called [HCAL DOC].",
-         "replaced": [[7, 15]], "marked": [], "wrongly_replaced": []},
-        {"native_id": "2", "source": "downtime", "raw": "José paged", "anonymized": "[person] paged",
-         "replaced": [[0, 4]], "marked": [], "wrongly_replaced": []},
+        {"native_id": "1", "source": "elog", "path": "/text", "raw": "Called Jane Doe.",
+         "anonymized": "Called [HCAL DOC].", "replaced": [[7, 15]], "marked": [], "wrongly_replaced": []},
+        {"native_id": "2", "source": "downtime", "path": "/text", "raw": "José paged",
+         "anonymized": "[person] paged", "replaced": [[0, 4]], "marked": [], "wrongly_replaced": []},
     ]
     assert "José" in lines[1]   # written as UTF-8, not escaped
 
@@ -121,12 +123,14 @@ def test_export_never_overwrites_a_sample(tmp_path):
 # --- box 5: recall and over-redaction from the reviewed file ---
 
 def reviewed(tmp_path, *entries):
-    """A reviewed sample: ``entries`` are (raw, replaced, marked, wrongly_replaced)."""
+    """A reviewed sample: ``entries`` are (raw, replaced, marked, wrongly_replaced), one record
+    each, or (native_id, path, raw, replaced, marked, wrongly_replaced)."""
     folder = tmp_path / "audit"
     folder.mkdir()
     with open(folder / SAMPLE_FILE, "w", encoding="utf-8") as f:
-        for i, (raw, replaced, marked, wrong) in enumerate(entries):
-            f.write(json.dumps({"native_id": str(i), "source": "elog", "raw": raw, "anonymized": "?",
+        for i, e in enumerate(entries):
+            nid, path, (raw, replaced, marked, wrong) = (str(i), "/text", e) if len(e) == 4 else (e[0], e[1], e[2:])
+            f.write(json.dumps({"native_id": nid, "source": "elog", "path": path, "raw": raw, "anonymized": "?",
                                 "replaced": replaced, "marked": marked, "wrongly_replaced": wrong}) + "\n")
     return folder
 
@@ -207,3 +211,67 @@ def test_export_then_hand_marks_then_score(tmp_path):
     path.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
     result = score(tmp_path / "audit")
     assert (result.records, result.recall, result.over_redaction) == (2, 0.5, 0.5)
+
+
+# --- step 26, box 1: one entry per string, the text and each field path, each scored ---
+
+NESTED = ("/fields/shift/checks/0/by", "Jane Doe", "[HCAL DOC]", [(0, 8)])
+NO_NAME = ("/fields/status", "ok", "ok", [])
+
+
+def test_export_writes_the_text_then_each_field_string_with_its_path(tmp_path):
+    t = traced("elog", 1, text="HB hot towers.", fields=[NESTED, NO_NAME])
+    entries = [json.loads(l) for l in export([t], tmp_path / "audit").read_text(encoding="utf-8").splitlines()]
+    assert [(e["path"], e["raw"], e["anonymized"], e["replaced"]) for e in entries] == [
+        ("/text", "HB hot towers.", "HB hot towers.", []),
+        ("/fields/shift/checks/0/by", "Jane Doe", "[HCAL DOC]", [[0, 8]]),
+        ("/fields/status", "ok", "ok", [])]
+    assert {(e["source"], e["native_id"]) for e in entries} == {("elog", "1")}
+    assert all(e["marked"] == [] and e["wrongly_replaced"] == [] for e in entries)
+
+
+def test_traced_strings_list_the_text_first(tmp_path):
+    t = traced("elog", 1, text="x", replaced=[(0, 1)], fields=[NESTED])
+    assert [(s.path, s.raw, s.replaced) for s in t.strings] == [
+        ("/text", "x", ((0, 1),)), ("/fields/shift/checks/0/by", "Jane Doe", ((0, 8),))]
+
+
+def test_a_name_in_a_nested_field_is_scored(tmp_path):
+    folder = reviewed(tmp_path,
+                      ("1", "/text", "Called Smith.", [], ["Smith"], []),                        # missed
+                      ("1", "/fields/shift/checks/0/by", "Jane Doe", [[0, 8]], ["Jane Doe"], []),  # covered
+                      ("1", "/fields/shift/checks/1/by", "Mark", [], ["Mark"], []))                # missed
+    s = score(folder)
+    assert (s.records, s.strings, s.marked, s.covered) == (1, 3, 3, 1)
+
+
+def test_a_field_with_no_name_is_scored_and_its_wrong_replacement_counts(tmp_path):
+    folder = reviewed(tmp_path,
+                      ("1", "/text", "Jane Doe paged.", [[0, 8]], ["Jane Doe"], []),
+                      ("1", "/fields/status", "ok", [], [], []),
+                      ("1", "/fields/system", "Will check", [[0, 4]], [], ["Will"]))
+    s = score(folder)
+    assert (s.records, s.strings, s.recall) == (1, 3, 1.0)
+    assert (s.replacements, s.wrong) == (2, 1)
+
+
+def test_the_slip_names_the_line_of_the_field_entry(tmp_path):
+    folder = reviewed(tmp_path, ("1", "/text", "ok", [], [], []),
+                      ("1", "/fields/by", "Jane Doe", [], ["Jnae Doe"], []))
+    with pytest.raises(ValueError, match="line 2") as e:
+        score(folder)
+    assert "Jnae" not in str(e.value) and "/fields/by" not in str(e.value)
+
+
+def test_an_entry_without_a_path_is_the_text(tmp_path):
+    folder = tmp_path / "audit"
+    folder.mkdir()
+    (folder / SAMPLE_FILE).write_text(json.dumps({"native_id": "1", "source": "elog", "raw": "Jane Doe",
+                                                  "anonymized": "?", "replaced": [[0, 8]],
+                                                  "marked": ["Jane Doe"], "wrongly_replaced": []}) + "\n")
+    assert (score(folder).strings, score(folder).recall) == (1, 1.0)
+
+
+def test_the_printed_score_counts_records_and_strings(tmp_path):
+    s = score(reviewed(tmp_path, ("1", "/text", "x", [], [], []), ("1", "/fields/by", "y", [], [], [])))
+    assert str(s).startswith("audit of 1 records (2 strings):")
