@@ -24,7 +24,9 @@ An exact single-token match that is a common or jargon word ("Mark the run bad")
 position rule (Q15): replaced when capitalised mid-sentence ("Called Mark"); a hint
 (``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and a
 hint (``ambiguous-word``) in lower case mid-sentence ("the victor of the bet" against "asked
-victor"), so the hint referee decides it (Q60 a, step 24).
+victor"), so the hint referee decides it (Q60 a, step 24). A capitalised one directly followed by
+a number ("Mark 1 prototype", "Mark II", "Mark-2") is a product name: neither replaced nor a hint
+(Q60 b, step 24).
 
 Every e-mail address is replaced (Q5): a known address keeps its owner (``exact``), any other one
 has none (``pattern``). Nothing inside an address is matched apart from it. Phone numbers
@@ -165,6 +167,8 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     for (a, b, reason), vs in list(found.items()):
         if any(v.common_word and " " not in v.form for v in vs):
             del found[a, b, reason]
+            if text[a].isupper() and _NUMBER_AFTER.match(text, b):
+                continue  # "Mark 1 prototype", "Mark II": a word (Q60 b)
             position = _position(text, a, b)
             found.setdefault((a, b, _POSITION_REASON.get(position, reason)), []).extend(vs)
     for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
@@ -253,6 +257,9 @@ _SENTENCE_END = frozenset(".!?:\n\r")
 _OPENERS = frozenset(" \t\"'“‘«([{-*•#>")
 
 
+# A number right after a word: spaces or a hyphen, then a digit or a Roman numeral of two letters
+# or more (a lone "I" is the pronoun). Not across a line break or punctuation.
+_NUMBER_AFTER = re.compile(r"(?:[ \t]+|-)(?:\d|[IVX]{2,}(?!\w))")
 _POSITION_REASON = {"hint": "common-word", "lower": "ambiguous-word"}  # "replace" keeps the match's reason
 
 

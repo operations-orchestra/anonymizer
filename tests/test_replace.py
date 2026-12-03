@@ -281,12 +281,12 @@ def alone(person, text, words=WORDS):
     return run(text, variants([person], words), words, roles={person.id: ("Shift leader",)})
 
 
-def test_a_capitalised_common_word_used_as_a_product_name_is_replaced():
-    # Over-redaction and a miss: "Mark 1" (a product, mid-sentence, capitalised) is replaced,
-    # while the person at the sentence start is only a hint. Pass 2 must resolve both.
+def test_a_capitalised_common_word_used_as_a_product_name_is_left_as_a_word():
+    # Step 24 (Q60 b): "Mark 1" is a product name, neither replaced nor a hint; the person at
+    # the sentence start is a hint, for the referee.
     r = alone(MARK_I, "Mark marked the Mark 1 prototype as failed.")
-    assert r.text == "Mark marked the [Shift leader] 1 prototype as failed."
-    assert [s.text for s in r.replaced] == ["Mark"] and r.replaced[0].start == 16
+    assert r.text == "Mark marked the Mark 1 prototype as failed."
+    assert r.replaced == ()
     assert [(h.text, h.reason, h.start) for h in r.hints] == [("Mark", "common-word", 0)]
 
 

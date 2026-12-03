@@ -209,6 +209,45 @@ def test_a_common_word_in_lower_case_mid_sentence_is_a_hint():
     assert [(s.text, s.reason, s.person_ids) for s in m.hints] == [("will", "ambiguous-word", (7,))]
 
 
+MARK_W = Person(id=8, familyname="Ellis", givenname="Mark")
+MARK_WORDS = frozenset({"mark"})
+
+
+def mark(text):
+    return match(text, variants([MARK_W], MARK_WORDS), MARK_WORDS)
+
+
+@pytest.mark.parametrize("text", [
+    "Tested the Mark 1 prototype.",
+    "Mark 1 prototype tested.",            # also at a sentence start
+    "The Mark II board is in.",
+    "Moved to Mark-2 boards.",
+    "MARK 3 IS IN",
+])
+def test_a_capitalised_common_word_name_followed_by_a_number_is_a_word(text):
+    # Step 24 (Q60 b): a product name, neither replaced nor a hint.
+    m = mark(text)
+    assert m.replaced == () and m.hints == ()
+
+
+@pytest.mark.parametrize("text, replaced, hinted", [
+    ("Asked Mark 2 times.", [], []),          # accepted: read as a product name (Q60 b)
+    ("Asked Mark I think.", ["Mark"], []),    # a lone I is the pronoun, not a numeral
+    ("Asked Mark, 2 runs bad.", ["Mark"], []),
+    ("Asked Mark\n2 runs bad.", ["Mark"], []),
+    ("set mark 2 on the plot", [], ["mark"]),  # only a capitalised name is spared
+])
+def test_only_a_number_right_after_a_capitalised_name_makes_it_a_word(text, replaced, hinted):
+    m = mark(text)
+    assert [s.text for s in m.replaced] == replaced
+    assert [s.text for s in m.hints] == hinted
+
+
+def test_a_name_that_is_not_a_common_word_is_matched_before_a_number():
+    m = match("Asked Ellis 2 times.", variants([MARK_W], MARK_WORDS), MARK_WORDS)
+    assert [s.text for s in m.replaced] == ["Ellis"]
+
+
 def test_the_full_name_is_not_a_single_token():
     m = will("The fan tripped. Will Turner reset it.")
     assert [(s.text, s.reason) for s in m.replaced] == [("Will Turner", "exact")]
