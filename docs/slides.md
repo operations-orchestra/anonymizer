@@ -85,11 +85,11 @@ done
 
 ```bash
 cd example-device
-pixi install          # Python 3.11, pytest, PyYAML, rapidfuzz, spaCy + en_core_web_sm, from pixi.lock
+pixi install          # Python 3.11, pytest, PyYAML, rapidfuzz, spaCy + en_core_web_sm/trf, CPU torch, from pixi.lock
 pixi run test-anon    # = pytest ../anonymizer/tests
 ```
 
-Expected: 701 passed, 1 skipped; with `--run-model` (the real spaCy Pass 2 on whole texts) 702 passed (re-run 2 December 2026).
+Expected: 878 passed, 1 skipped; with `--run-model` (the real spaCy Pass 2 on whole texts) 879 passed (re-run 3 December 2026, in the `operations-orchestra:latest` image).
 
 - Tests use only the synthetic people and shifts in `tests/fixtures/`
 - `ORCHESTRA_SHIFTLIST` and `ORCHESTRA_PEOPLE` are cleared before every test
@@ -129,15 +129,16 @@ The people "declared" on shift are replaced by their roles.
 
 ---
 
-# Pass 2: spaCy named-entity recognition
+# Pass 2: a span finder and a hint referee
 
-A model redacts what Pass 1 missed. **Implemented** with spaCy `en_core_web_sm`, run in-process (option D of the team vote).
+Two pluggable parts redact what Pass 1 missed, chosen together as a **setup**. Today: `trf` = spaCy `en_core_web_trf` finds names + spaCy tags referee the hints. Planned: `qwen` = Qwen3-8B does both (steps 22–23).
 
 - Reads **only Pass 1's rewritten text**, with the hints: names Pass 1 replaced never reach it
-- Returns **PERSON** entities only, as spans; a `jargon.txt` term (as written) is dropped; the code writes the tokens
+- **Finder:** PERSON spans; a `jargon.txt` term, a span with a digit (`Run 900015`, `ch13`) or a detector name (`LV-HB-01`) is dropped; the code writes the tokens
+- **Referee:** every hint no finder span covers is judged `person` (→ role) or `word` (kept): tags (Q48) in `trf`, Qwen3-8B in `qwen`
 - Spans are **clipped** to the text outside Pass 1's tokens; a span over a hint takes that person's **role**
-- Runs on this machine: nothing is sent anywhere. Any future endpoint model must be local or private-network
-- A pipeline that does not load stops start-up; a failure on one record **holds it back**
+- spaCy runs in-process; an LLM only on `llama-server` on this machine or the experiment's network (`check_endpoint`)
+- A model that does not load stops start-up; a failure, a broken answer or a missed deadline **holds the record back**
 
 ---
 
@@ -248,8 +249,10 @@ crew:
   `Paged Ingrid Solberg (isolberg).` → `Paged [HCAL on-call] ([HCAL on-call]).`
 - <span class="ok">Done</span> **Pass 2 (spaCy).** Finds people nobody declared: `Jane Doe met Ola Nordmann and Kari at P5.` → `[HCAL DOC] met [person] and [person] at P5.`
 - <span class="ok">Done</span> **Phone numbers (Pass 1, by pattern)**: `Call Jane Doe on +41 22 767 1234 or 022 767 12 34.` → `Call [DQM shifter/DCS shifter] on [phone] or [phone].`
-- <span class="ok">Done</span> **LLM hint-referee probe (step 19).** Qwen3-8B chosen to decide hints, `trf` as the fallback (L4); the LLM also decides `HB` (L6). On the examples: 55 of 64 right, against 52 with spaCy
-- **To do:** wire the referee into Pass 2; `Al` and `Turner` judged words; verbs taken for names (*Mark the run bad*); lone family names (Smith); obfuscated e-mails; Pass 1's *Mark 1* and unlisted *victor*
+- <span class="ok">Done</span> **LLM hint referee (steps 19–20).** Qwen3-8B decides hints, also `HB` (L4, L6); wired into Pass 2 with timeout, retry and start-up health check
+- <span class="ok">Done</span> **`trf` setup (step 21).** `en_core_web_trf` is the default finder; spans with a digit or a detector name are dropped
+- <span class="ok">Done</span> **LLM span-finder probe (step 22).** Qwen3-8B 39/45 people, `trf` 40/45; they miss different people; 0.17 s per record on GPU, 0.36 s on CPU
+- **To do:** `LlamaSpanModel` and the `qwen` setup (23); Pass 1's *Mark 1* and unlisted *victor* (24); audit of `fields` (26); toy benchmark `qwen` against `trf` (27). Still open: verbs taken for names (*Mark the run bad*), `Al` and `Turner` judged words, obfuscated e-mails, logins with a digit (`jdoe2`)
 
 ---
 
@@ -276,7 +279,7 @@ The author field is removed; its role is kept as `author_role`.
 
 ## Examples 1/10 · Whole pipeline
 
-<p class="ctx">Fixtures, 1 March 2040: morning Jane Doe = DQM shifter/DCS shifter, Li Hua Yu = HCAL DOC · evening Mohammad Haddad = DQM shifter, Mark Ellis = Shift leader · overnight nobody on shift, Ingrid Solberg = HCAL on-call · P1 = Pass 1 alone, P2 = after spaCy Pass 2 (`en_core_web_sm`), LLM = spaCy for undeclared names + Qwen3-8B deciding every hint</p>
+<p class="ctx">Fixtures, 1 March 2040: morning Jane Doe = DQM shifter/DCS shifter, Li Hua Yu = HCAL DOC · evening Mohammad Haddad = DQM shifter, Mark Ellis = Shift leader · overnight nobody on shift, Ingrid Solberg = HCAL on-call · P1 = Pass 1 alone, P2 = after spaCy Pass 2 (`en_core_web_sm`, no referee: the step 17 pipeline), LLM = spaCy `sm` for undeclared names + Qwen3-8B deciding every hint (step 19) · both columns are a snapshot from before steps 20–22, see the score slide</p>
 
 | P1 | P2 | LLM | Input | Output | What it shows |
 |:-:|:-:|:-:|---|---|---|
@@ -284,8 +287,8 @@ The author field is removed; its role is kept as `author_role`.
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *morning* · field `"Li Hua Yu checked"`, nested `{"by": "jdoe"}`, `run: 7` | `"[HCAL DOC] checked"`, `{"by": "[DQM shifter/DCS shifter]"}`, `7` | Nested fields and logins rewritten; numbers kept |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *event morning, recorded evening* · `Jane Doe handed over to Mohammad.` | `[DQM shifter/DCS shifter] handed over to [DQM shifter].` | Text checks both times; author only the recording time |
 | <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *overnight* · `Jane Doe, jdoe@example.org` | `[person], [email]` | Jane is off shift: Pass 1 leaves her name, Pass 2 removes it (no role) |
-| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *morning* · `Jane Doe and Smith checked HBP02.` | `[DQM shifter/DCS shifter] and Smith checked HBP02.` | spaCy misses a lone family name |
-| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *morning* · `ok`, field `{"by": "Smith"}` | field unchanged: `Smith` | Pass 2 runs on every field string, but misses a lone Smith |
+| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *morning* · `Jane Doe and Smith checked HBP02.` | `[DQM shifter/DCS shifter] and Smith checked HBP02.` | spaCy `sm` misses a lone family name. Step 22 probe: `trf` and Qwen3-8B as finder both find `Smith` here |
+| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *morning* · `ok`, field `{"by": "Smith"}` | field unchanged: `Smith` | Pass 2 runs on every field string, but `sm` misses a lone Smith. Step 22 probe: `trf` and Qwen3-8B both find a bare `Smith` (Qwen misses a bare `Doe`) |
 
 ---
 
@@ -466,7 +469,9 @@ The author field is removed; its role is kept as `author_role`.
 
 **Pass 1 alone is right on 44 of the 57 rows it is responsible for (77%). After Pass 2 the output is right on 52 of all 64 rows (81%).** Pass 2 fixes 4 of Pass 1's crosses (two names with nobody on shift, Al, Peter). Its 12 crosses: 5 hints spaCy leaves (Will ×2, HB, Turner, two Marks), 2 verbs taken for a name (*Mark the run bad*), 2 lone family names (Smith), 1 obfuscated e-mail, 1 typos over the limit (2 of 5 now caught), 1 author role lost.
 
-**With Qwen3-8B deciding the hints: 55 of 64 (86%).** It fixes 4 of spaCy's crosses (the seven sentence-start Wills, `ASKED WILL`, both `HB`s, the two Marks of slide 5) and breaks 1 (`Al called.` judged a word: a leak). Its 9 crosses: 2 verbs read as the person (*Mark the run bad*), `Turner` judged a word, `Al`, 2 lone family names (Smith), 1 obfuscated e-mail, 1 typos, 1 author role. The LLM column keeps spaCy `sm` for undeclared names, so only the referee differs; it is computed with the referee outside the pipeline, which does not use it yet.
+**With Qwen3-8B deciding the hints: 55 of 64 (86%).** It fixes 4 of spaCy's crosses (the seven sentence-start Wills, `ASKED WILL`, both `HB`s, the two Marks of slide 5) and breaks 1 (`Al called.` judged a word: a leak). Its 9 crosses: 2 verbs read as the person (*Mark the run bad*), `Turner` judged a word, `Al`, 2 lone family names (Smith), 1 obfuscated e-mail, 1 typos, 1 author role. The LLM column keeps spaCy `sm` for undeclared names, so only the referee differs; it was computed in step 19, with the referee outside the pipeline.
+
+**Not re-run since:** the pipeline now asks a referee about every hint (step 20: no hint is left), `trf` is the default finder (step 21) and spans with digits are dropped. The step 22 probe says `trf` or Qwen3-8B as finder would fix both Smith rows. The `qwen` against `trf` re-score is the step 27 benchmark.
 
 ✓ the output is right · ✗ a name or an undecided hint remains, a non-name is replaced, or a role is wrong · — a Pass 2 row, not counted for Pass 1. One mark per row and column.
 
@@ -490,7 +495,7 @@ pytest tests/test_replace.py -k "word_list or listing or product_name or left_to
 
 ## Known failures · Output after each pass
 
-<p class="ctx">Each person alone on shift as Shift leader · word list holds mark, marked, will, willed, not victor (as common_en.txt today) · LLM = spaCy + Qwen3-8B deciding the hints</p>
+<p class="ctx">Each person alone on shift as Shift leader · word list holds mark, marked, will, willed, not victor (as common_en.txt today) · P2 = spaCy `sm`, LLM = spaCy `sm` + Qwen3-8B deciding the hints (step 19 snapshot) · Pass 1 fixes planned in step 24</p>
 
 | P1 | P2 | LLM | Input | Pass 1 output | After Pass 2 (spaCy) | After Pass 2 (Qwen3-8B) |
 |:-:|:-:|:-:|---|---|---|---|
@@ -536,7 +541,45 @@ People caught / words kept in each group of the probe set (GPU runs).
 - <span class="bad">Not fixed</span>: sentence-start `Will` the modal and `Mark` the verb are read as the person by every model, as by Q48's tags; `Mark 1 prototype` too
 - Qwen3-8B's other misses: *the victor of the bet*, *the dean of physics*, *mark the run bad*. All are over-redaction, none a leak
 - Repeatable: two GPU runs of Qwen3-8B gave the same 68 verdicts; GPU and CPU differ in 1–2 verdicts for Gemma and Llama
-- Proposed (L4, to confirm): Qwen3-8B as referee for lowercase hints, `trf` PERSON-or-PROPN as the fallback. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-probe.md)
+- Decided (L4): Qwen3-8B as referee for lowercase hints, `trf` PERSON-or-PROPN as the fallback; wired into Pass 2 in step 20. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-probe.md)
+
+---
+
+<!-- _class: probe -->
+
+## LLM span finder · Probe results (step 22)
+
+60 synthetic texts as Pass 2 reads them (`tests/fixtures/span_probe.example.yaml`), 30 tune + 30 held-out: 45 people, 45 words. Qwen3-8B answers a JSON list of names as written (grammar, temperature 0); the code finds each name, whole word. Digit, detector and jargon filters applied to every finder.
+
+| Finder | People caught | Words kept | Other spans | ms/record GPU | ms/record CPU |
+|---|:-:|:-:|:-:|:-:|:-:|
+| spaCy `en_core_web_sm` | 15/45 | 43/45 | 2 | – | 1.7 |
+| spaCy `en_core_web_trf` | **40/45** | 43/45 | 0 | – | 13 |
+| **Qwen3-8B** Q4_K_M | 39/45 | **44/45** | 7 (6 are role tokens) | 165 | 364 |
+
+<span class="ok">Qwen3-8B</span> is **not better than `trf`** here, but they miss **different** people: together they miss only `jdoe2`. Role tokens (`[Shift leader]`) are dropped by Pass 2's clipping (Q38), so 1 real false positive (*per*). One LLM call per string fits a shift log (about 9,000 strings an hour on CPU). Same laptop as step 19; two GPU runs gave the same spans.
+
+---
+
+<!-- _class: probe -->
+
+## LLM span finder · Per group, and what each misses
+
+People caught per group (GPU). Every run number, channel, detector name and jargon term was kept by both (21/21).
+
+| Group (people) | `trf` | Qwen3-8B | Missed |
+|---|:-:|:-:|---|
+| Lone family names (9) | 8 | **9** | `trf`: *Okonkwo* |
+| Off-shift logins (6) | 3 | 4 | both: *jdoe2* (digit filter) · `trf`: *mkrause*, *tvarga* · Qwen: *rbhatt* |
+| Nicknames (7) | 7 | 7 | – |
+| Bare field values (7) | **7** | 5 | Qwen: `Doe`, `lyu` alone |
+| Lower-case names (6) | **6** | 4 | Qwen: *marta*, *ingrid*, returned capitalised, so not found as written |
+| Non-English names (9) | 8 | **9** | `trf`: *Takahashi*-san |
+| Product: *Mark* next to *Mark 1* (1 / 7 words) | 1 / 6 | 1 / 7 | `trf` touched *Grafana* |
+
+- Proposed for step 23: a **case-insensitive second look** for a name not found as written (Qwen → 41/45); a combined Qwen + `trf` finder to measure in step 27
+- Q55, proposed: no global expert list (Q47 stays dropped): Qwen caught every lone family name in a sentence
+- Known limitation: a login with a digit (`jdoe2`) is never found by Pass 2. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-finder-probe.md)
 
 ---
 

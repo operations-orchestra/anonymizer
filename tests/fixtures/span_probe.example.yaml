@@ -1,0 +1,100 @@
+# Synthetic probe set for the Pass 2 span finder (anonymizer dev-plan step 22, Q54, Q55).
+# Every text and every name is invented. Nothing here comes from a real record, shift list or
+# on-call list.
+#
+# One entry per text, as Pass 2 reads it: Pass 1's output, where the names Pass 1 knew are
+# already role tokens ([Shift leader], [person]). The names left are the ones Pass 1 cannot
+# know: people on neither the shift list nor the on-call list at that time.
+#
+#   group   the case it probes (anonymizer.span_probe.GROUPS)
+#   split   tune or held-out. The finder prompt was written once, before the first run; the
+#           held-out half is kept for any later prompt change and is never read while tuning.
+#   text    the text the finder reads (one record's text, or one field value)
+#   people  the people in it, as written: each whole-word occurrence must be found
+#   words   stretches that are not people: no span may touch them
+#
+# A person occurrence inside a word stretch (Mark in "Mark 1") is not a target.
+
+# --- people -------------------------------------------------------------------------------
+
+# Lone family names (Q47, Q55): off-duty experts and anyone else Pass 1 does not know.
+- {group: family-name, split: tune,     text: "[Shift leader] and Smith checked HBP02.", people: [Smith], words: [HBP02]}
+- {group: family-name, split: held-out, text: "Called Doe about the cooling alarm, he will come at 9.", people: [Doe]}
+- {group: family-name, split: tune,     text: "Per Kowalski the timing scan is fine, keep Run 412233.", people: [Kowalski], words: [Run 412233]}
+- {group: family-name, split: held-out, text: "Brennan (on call yesterday) says HO ring 2 is masked.", people: [Brennan], words: [HO]}
+- {group: family-name, split: tune,     text: "Waiting for Okonkwo to confirm the new pedestals. [DQM shifter] informed.", people: [Okonkwo]}
+- {group: family-name, split: held-out, text: "Asked Lindqvist for the laser config; Lindqvist sent it at 02:10.", people: [Lindqvist]}
+- {group: family-name, split: tune,     text: "Trigger rates checked with Hargreaves and [Technical shifter].", people: [Hargreaves]}
+- {group: family-name, split: held-out, text: "The fix by Castellano is in the new firmware for ch13.", people: [Castellano], words: [ch13]}
+
+# Off-shift logins.
+- {group: login, split: tune,     text: "asked lyu about the noisy tower", people: [lyu]}
+- {group: login, split: held-out, text: "jdoe2 reset the crate, see elog from [Shift leader].", people: [jdoe2], words: [elog]}
+- {group: login, split: tune,     text: "Config pushed by mkrause at 14:02, HCAL back in global.", people: [mkrause], words: [HCAL]}
+- {group: login, split: held-out, text: "ticket assigned to aperez, no reply yet", people: [aperez]}
+- {group: login, split: tune,     text: "cc tvarga on the DCS alarm thread", people: [tvarga], words: [DCS]}
+- {group: login, split: held-out, text: "HV map updated (owner: rbhatt).", people: [rbhatt], words: [HV]}
+
+# Nicknames.
+- {group: nickname, split: tune,     text: "Mo is looking at the HB timing now.", people: [Mo], words: [HB]}
+- {group: nickname, split: held-out, text: "Bea will take over the DQM plots after lunch.", people: [Bea], words: [DQM]}
+- {group: nickname, split: tune,     text: "Ping Rafa if the laser run stalls again.", people: [Rafa]}
+- {group: nickname, split: held-out, text: "Kiki and [Shift leader] agreed to mask the tower.", people: [Kiki]}
+- {group: nickname, split: tune,     text: "Asked Jojo to recheck the crate; Jojo says it is fine.", people: [Jojo]}
+- {group: nickname, split: held-out, text: "Thanks to Tibi the zero suppression is back.", people: [Tibi]}
+
+# Names in field values: each field string goes to Pass 2 on its own.
+- {group: field, split: tune,     text: "Smith", people: [Smith]}
+- {group: field, split: held-out, text: "Doe", people: [Doe]}
+- {group: field, split: tune,     text: "lyu", people: [lyu]}
+- {group: field, split: held-out, text: "checked by Bea", people: [Bea]}
+- {group: field, split: tune,     text: "J. Moreno", people: [J. Moreno]}
+- {group: field, split: held-out, text: "Okonkwo, Brennan", people: [Okonkwo, Brennan]}
+- {group: field, split: tune,     text: "HBP02", words: [HBP02]}
+- {group: field, split: held-out, text: "ch13", words: [ch13]}
+
+# Lower-case names.
+- {group: lowercase, split: tune,     text: "smith says the HV is stable", people: [smith], words: [HV]}
+- {group: lowercase, split: held-out, text: "told marta about the noisy channel", people: [marta]}
+- {group: lowercase, split: tune,     text: "per kowalski, keep the run", people: [kowalski]}
+- {group: lowercase, split: held-out, text: "waiting for ingrid to reply", people: [ingrid]}
+- {group: lowercase, split: tune,     text: "handed over to tomas at 15:00", people: [tomas]}
+- {group: lowercase, split: held-out, text: "doe and [Shift leader] restarted the DAQ", people: [doe], words: [DAQ]}
+
+# Non-English names, written with their own letters.
+- {group: non-english, split: tune,     text: "Jürgen Weiß checked the pedestals.", people: [Jürgen Weiß]}
+- {group: non-english, split: held-out, text: "Asked Søren about the laser run.", people: [Søren]}
+- {group: non-english, split: tune,     text: "Nguyễn Văn An will look at it tomorrow.", people: [Nguyễn Văn An]}
+- {group: non-english, split: held-out, text: "Thanks to Zhang Wei for the fix.", people: [Zhang Wei]}
+- {group: non-english, split: tune,     text: "Ağaoğlu and [DQM shifter] confirmed the bad lumi section.", people: [Ağaoğlu]}
+- {group: non-english, split: held-out, text: "Per François, the crate is fine; ask Łukasz for the map.", people: [François, Łukasz]}
+- {group: non-english, split: tune,     text: "Called Ines Gonçalves on the phone.", people: [Ines Gonçalves]}
+- {group: non-english, split: held-out, text: "Takahashi-san sent the new thresholds.", people: [Takahashi]}
+
+# --- words --------------------------------------------------------------------------------
+
+# Run and fill numbers.
+- {group: run-number, split: tune,     text: "Run 900015 declared good by [DQM shifter].", words: [Run 900015]}
+- {group: run-number, split: held-out, text: "Fill 9012 dumped at 03:12, beam loss in sector 45.", words: [Fill 9012]}
+- {group: run-number, split: tune,     text: "Runs 412233 to 412240 are bad for HCAL.", words: ["412233", "412240", HCAL]}
+- {group: run-number, split: held-out, text: "Lumi sections 12-40 of run 900111 masked.", words: ["900111"]}
+
+# Channel and detector names.
+- {group: detector, split: tune,     text: "LV-HB-01 tripped twice, reset by [Technical shifter].", words: [LV-HB-01]}
+- {group: detector, split: held-out, text: "Noisy channel ch13 in HBP02, masked.", words: [ch13, HBP02]}
+- {group: detector, split: tune,     text: "HO ring 2 and HEM14 back on.", words: [HO, HEM14]}
+- {group: detector, split: held-out, text: "HF minus quadrant 3 off since Run 900015.", words: [HF]}
+- {group: detector, split: tune,     text: "HB timing shifted by 2 ns.", words: [HB]}
+- {group: detector, split: held-out, text: "Crate RBX17 power cycled, ECAL unaffected.", words: [RBX17, ECAL]}
+
+# Jargon and abbreviations.
+- {group: jargon, split: tune,     text: "DQM GUI slow, WBM fine, elog updated.", words: [DQM, WBM, elog]}
+- {group: jargon, split: held-out, text: "ZS thresholds changed; check the pedestals and the TP rates.", words: [ZS, TP]}
+- {group: jargon, split: tune,     text: "Spoke to the RC about the BRIL lumi.", words: [RC, BRIL]}
+- {group: jargon, split: held-out, text: "Asked the DOC to look at the uHTR errors.", words: [DOC, uHTR]}
+
+# Product and software names.
+- {group: product, split: tune,     text: "Mark tested the Mark 1 prototype on the bench.", people: [Mark], words: [Mark 1]}
+- {group: product, split: held-out, text: "Grafana panel for the HV shows a spike.", words: [Grafana, HV]}
+- {group: product, split: tune,     text: "Restarted Firefox on the Windows console.", words: [Firefox, Windows]}
+- {group: product, split: held-out, text: "The Mark 1 board was swapped for a Mark 2.", words: [Mark 1, Mark 2]}

@@ -12,6 +12,12 @@ Referees: ``fixed:person``, ``fixed:word``, ``tags:<spaCy pipeline>``, ``llm:<la
 url must pass ``check_endpoint``; ``--allow`` adds a host, e.g. ``host.docker.internal`` when the
 probe runs in the container and ``llama-server`` on the host. The probe set is synthetic, so the
 report may print its sentences.
+
+With ``--finder`` (step 22) it probes span finders instead, over ``span_probe.example.yaml``::
+
+    python -m anonymizer.probe --finder spacy:en_core_web_trf --finder llm:qwen3-8b=http://127.0.0.1:8080
+
+Finders: ``stub``, ``spacy:<pipeline>``, ``llm:<label>=<url>`` (see ``span_probe``).
 """
 from __future__ import annotations
 
@@ -25,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
+from . import span_probe
 from ._yamlfile import DataFileError, YamlFile
 from .model import EndpointRefused
 from .referee import FixedReferee, HintReferee, LlamaReferee, TagReferee
@@ -172,14 +179,20 @@ def format_report(name: str, summary: dict) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m anonymizer.probe", description=__doc__.splitlines()[0])
-    ap.add_argument("--set", type=Path, default=DEFAULT_SET, help="the labelled probe set (YAML)")
-    ap.add_argument("--referee", action="append", required=True,
-                    help="fixed:person, fixed:word, tags:<spaCy pipeline> or llm:<label>=<url>; repeatable")
+    ap.add_argument("--set", type=Path, help="the labelled probe set (YAML); by default the tracked "
+                    "hint set, or the span set with --finder")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--referee", action="append",
+                      help="fixed:person, fixed:word, tags:<spaCy pipeline> or llm:<label>=<url>; repeatable")
+    mode.add_argument("--finder", action="append",
+                      help="span finder (step 22): stub, spacy:<pipeline> or llm:<label>=<url>; repeatable")
     ap.add_argument("--allow", action="append", default=[], help="extra host or network for an llm url")
     ap.add_argument("--json", type=Path, help="also write every verdict and the summaries here")
     ap.add_argument("--misses", action="store_true", help="print each wrong or failed verdict")
     args = ap.parse_args(argv)
-    items = load_probe_set(args.set)
+    if args.finder:
+        return _main_finder(ap, args)
+    items = load_probe_set(args.set or DEFAULT_SET)
     report: dict = {}
     for spec in args.referee:
         try:
@@ -203,6 +216,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         args.json.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     return 0
 
+
+def _main_finder(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """``--finder``: each span finder over the span probe set (step 22)."""
+    items = span_probe.load_span_set(args.set or span_probe.DEFAULT_SPAN_SET)
+    report: dict = {}
+    for spec in args.finder:
+        try:
+            name, finder = span_probe.parse_finder(spec, args.allow)
+        except ValueError as e:
+            ap.error(str(e))
+        outcomes = span_probe.run_span_probe(finder, items)
+        summary = span_probe.summarise_spans(outcomes)
+        print(span_probe.format_span_report(name, summary))
+        if args.misses:
+            for o in outcomes:
+                for line in span_probe.misses(o):
+                    print(f"   [{o.item.group}, {o.item.split}] {line}: {o.item.text!r}")
+        print()
+        report[name] = {"summary": summary, "items": [span_probe.outcome_json(o) for o in outcomes]}
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    return 0
 
 if __name__ == "__main__":
     sys.exit(main())
