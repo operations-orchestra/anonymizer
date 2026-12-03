@@ -305,11 +305,12 @@ def test_a_given_name_missing_from_the_word_list_is_replaced_at_a_sentence_start
     assert r.hints == ()
 
 
-def test_listing_the_word_turns_the_sentence_start_into_hints_and_spares_the_noun():
+def test_listing_the_word_turns_the_sentence_start_and_the_noun_into_hints():
     words = WORDS | {"victor"}
     a = alone(VICTOR, "Victor tested two cases, the victor was Case A", words)
     assert a.text == "Victor tested two cases, the victor was Case A"
-    assert [(h.text, h.reason) for h in a.hints] == [("Victor", "common-word")]
+    # Since step 24 (Q60 a) the lower-case noun is a hint too: the referee decides it.
+    assert [(h.text, h.reason) for h in a.hints] == [("Victor", "common-word"), ("victor", "ambiguous-word")]
     b = alone(VICTOR, "Victor tested two cases. Victor was Case A", words)
     assert b.text == "Victor tested two cases. Victor was Case A"
     assert [h.text for h in b.hints] == ["Victor", "Victor"]
@@ -322,7 +323,8 @@ def test_a_common_word_name_at_every_sentence_start_is_left_to_pass_2():
             "Will will record the result.")
     r = alone(WILL_W, text)
     assert r.text == text and r.replaced == ()
-    assert [(h.text, h.reason) for h in r.hints] == [("Will", "common-word"), ("Will", "common-word")]
+    assert [(h.text, h.reason) for h in r.hints] == [("Will", "common-word"), ("Will", "common-word"),
+                                                     ("will", "ambiguous-word")]  # step 24 (Q60 a)
 
 
 # --- step 16, box 1: model spans are clipped to the text outside Pass 1's tokens (Q38) ---------

@@ -202,9 +202,11 @@ def test_a_common_word_in_all_caps_is_a_hint():
     assert [(s.text, s.reason) for s in m.hints] == [("WILL", "common-word")]
 
 
-def test_a_common_word_in_lower_case_mid_sentence_is_an_ordinary_word():
+def test_a_common_word_in_lower_case_mid_sentence_is_a_hint():
+    # Step 24 (Q60 a): the referee decides "the crate will trip" against "asked will".
     m = will("The crate will trip again.")
-    assert m.replaced == () and m.hints == ()
+    assert m.replaced == ()
+    assert [(s.text, s.reason, s.person_ids) for s in m.hints] == [("will", "ambiguous-word", (7,))]
 
 
 def test_the_full_name_is_not_a_single_token():
@@ -407,7 +409,7 @@ def mark_on_shift(directory):
     ("Called Mark about it.", ["Mark"], []),
     ("MARK\nNothing to report.", [], ["MARK"]),
     ("Run 3 bad.\nMark checked the HV.", [], ["Mark"]),
-    ("Remember to mark the run bad.", [], []),
+    ("Remember to mark the run bad.", [], ["mark"]),   # a hint since step 24 (Q60 a)
 ])
 def test_mark_on_shift(mark_on_shift, text, replaced, hinted):
     m = match(text, mark_on_shift, JARGON)
@@ -423,7 +425,7 @@ def test_an_exact_common_word_is_never_matched_fuzzily_for_someone_else():
     vs = variants([turner, turney], words)
     m = match("Turner checked it. The turner was off.", vs, words)
     assert m.replaced == ()
-    assert spans(m.hints) == [("Turner", "common-word", (41,))]
+    assert spans(m.hints) == [("Turner", "common-word", (41,)), ("turner", "ambiguous-word", (41,))]
 
 
 # --- adjacent hits of one person merge into one span (step 6's known limitation) ------------

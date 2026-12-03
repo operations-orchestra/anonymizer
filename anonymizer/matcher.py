@@ -22,8 +22,9 @@ jargon word: "Peter" near Pieter, "Bakers" near Baker.
 
 An exact single-token match that is a common or jargon word ("Mark the run bad") follows the
 position rule (Q15): replaced when capitalised mid-sentence ("Called Mark"); a hint
-(``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and
-nothing at all in lower case mid-sentence, where it is the ordinary word.
+(``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and a
+hint (``ambiguous-word``) in lower case mid-sentence ("the victor of the bet" against "asked
+victor"), so the hint referee decides it (Q60 a, step 24).
 
 Every e-mail address is replaced (Q5): a known address keeps its owner (``exact``), any other one
 has none (``pattern``). Nothing inside an address is matched apart from it. Phone numbers
@@ -165,8 +166,7 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
         if any(v.common_word and " " not in v.form for v in vs):
             del found[a, b, reason]
             position = _position(text, a, b)
-            if position:
-                found.setdefault((a, b, reason if position == "replace" else "common-word"), []).extend(vs)
+            found.setdefault((a, b, _POSITION_REASON.get(position, reason)), []).extend(vs)
     for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
         a, b = norm.to_original(i, j)
         if (a, b) in exact:
@@ -253,8 +253,12 @@ _SENTENCE_END = frozenset(".!?:\n\r")
 _OPENERS = frozenset(" \t\"'“‘«([{-*•#>")
 
 
-def _position(text: str, start: int, end: int) -> str | None:
-    """Q15 for a common word at ``text[start:end]``: "replace", "hint", or None (an ordinary word)."""
+_POSITION_REASON = {"hint": "common-word", "lower": "ambiguous-word"}  # "replace" keeps the match's reason
+
+
+def _position(text: str, start: int, end: int) -> str:
+    """Q15 for a common word at ``text[start:end]``: "replace", "hint", or "lower" (lower case
+    mid-sentence: a hint too since step 24, Q60 a)."""
     word = text[start:end]
     if len(word) > 1 and word.isupper():
         return "hint"
@@ -263,7 +267,7 @@ def _position(text: str, start: int, end: int) -> str | None:
         i -= 1
     if i < 0 or text[i] in _SENTENCE_END:
         return "hint"
-    return "replace" if word[:1].isupper() else None
+    return "replace" if word[:1].isupper() else "lower"
 
 
 def _sorted(spans: list[Span]) -> tuple[Span, ...]:
