@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -29,17 +30,18 @@ from typing import Iterable, Mapping, Optional
 from adapters.base import RawRecord
 
 from anonymizer.anonymizer import DEFAULT_PASS2_DEADLINE, Pass1Anonymizer, _Counts
-from anonymizer.audit import TEXT_PATH, TracedString
+from anonymizer.audit import TEXT_PATH, TracedString, _covered, _occurrences
 from anonymizer.model import Pass2Unavailable, StubModel
 from anonymizer.people import Person, PeopleDirectory
 from anonymizer.referee import FixedReferee, HintReferee, Verdict
 from anonymizer.setups import SETUPS, Setup, load_setup
 from anonymizer.shiftlist import ShiftList
+from anonymizer.toy import _wrong
 from anonymizer.types import Span
 
 __all__ = ["BENCH_SETUPS", "PASS1", "BenchText", "CountingReferee", "Target", "TextResult", "bench_setup",
-           "collect_tests", "hint_inputs", "matches_expected", "run_text", "span_inputs", "suite_inputs",
-           "toy_inputs"]
+           "collect_tests", "format_set", "hint_inputs", "load_setups", "main", "matches_expected", "misses",
+           "run_text", "score", "span_inputs", "suite_inputs", "summarise", "toy_inputs"]
 
 PASS1 = "pass1"
 BENCH_SETUPS: tuple[str, ...] = (PASS1,) + SETUPS
@@ -273,3 +275,273 @@ def suite_inputs(path: os.PathLike | str) -> list[BenchText]:
                              expected=(expected,) if expected is not None else (), group=c["group"],
                              note=c["tests"][0]))
     return out
+
+
+# --- scores -------------------------------------------------------------------------------------
+
+def _touches(stretches, a: int, b: int) -> bool:
+    return any(s < b and a < e for s, e in stretches)
+
+
+def _row(r: TextResult, acc: dict) -> Optional[bool]:
+    """Add ``r`` to the tallies in ``acc``; whether its row is right, ``None`` if it is not scored."""
+    item = r.item
+    scored = bool(item.expected or item.targets or item.marks)
+    if r.held_back:
+        return False if scored else None
+    by_path = {s.path: s for s in r.strings}
+    right = True
+    for t in item.targets:
+        s = by_path[t.path]
+        if t.label == "person":
+            acc["people"][1] += 1
+            hit = _covered(s.raw, t.start, t.end, s.replaced)
+            acc["people"][0] += hit
+        else:
+            acc["words"][1] += 1
+            hit = not _touches(s.replaced, t.start, t.end)
+            acc["words"][0] += hit
+        right &= hit
+    for path in {t.path for t in item.targets}:
+        extra = sum(not any(t.path == path and a < t.end and t.start < b for t in item.targets)
+                    for a, b in by_path[path].replaced)
+        acc["extra"] += extra
+        right &= not extra
+    if item.expected:
+        right &= len(r.outputs) == len(item.expected) and all(map(matches_expected, r.outputs, item.expected))
+    if item.marks:
+        acc["toy"] = True
+        for s in r.strings:
+            names = item.marks.get(s.path, ())
+            for name in dict.fromkeys(names):
+                for a, b in _occurrences(s.raw, name):
+                    acc["marked"] += 1
+                    ok = _covered(s.raw, a, b, s.replaced)
+                    acc["covered"] += ok
+                    right &= ok
+            listed = set(_wrong(s.raw, s.replaced, names))
+            acc["replacements"] += len(s.replaced)
+            wrong = sum(s.raw[a:b] in listed for a, b in s.replaced)
+            acc["wrong"] += wrong
+            right &= not wrong
+    return right if scored else None
+
+
+def score(results: Iterable[TextResult]) -> dict:
+    """The scores of one setup over ``results``: ``people`` caught and ``words`` kept (``[right,
+    total]`` over the labelled targets), ``extra`` replacements touching no target, ``rows``
+    right (``[right, scored]``: every expected output matched, every target right and no extra
+    replacement, every mark covered and nothing wrongly replaced), held-back inputs (never right;
+    their targets are not counted), hints and referee calls, and time per input. With marks (the
+    toy set), audit recall and over-redaction as ``audit.score`` defines them."""
+    results = list(results)
+    acc = {"people": [0, 0], "words": [0, 0], "extra": 0, "marked": 0, "covered": 0, "replacements": 0,
+           "wrong": 0, "toy": False}
+    rows = [0, 0]
+    for r in results:
+        right = _row(r, acc)
+        if right is not None:
+            rows[1] += 1
+            rows[0] += right
+    n = len(results)
+    ms = [r.seconds * 1000 for r in results] or [0.0]
+    out = {"texts": n, "held_back": sum(r.held_back for r in results), "people": acc["people"],
+           "words": acc["words"], "extra": acc["extra"], "rows": rows,
+           "hints": sum(r.hints for r in results), "referee_calls": sum(r.referee_calls for r in results),
+           "hints_per_text": sum(r.hints for r in results) / n if n else 0.0,
+           "calls_per_text": sum(r.referee_calls for r in results) / n if n else 0.0,
+           "ms_mean": statistics.fmean(ms), "ms_median": statistics.median(ms), "ms_max": max(ms)}
+    if acc["toy"]:
+        out.update({k: acc[k] for k in ("marked", "covered", "replacements", "wrong")})
+        out["recall"] = acc["covered"] / acc["marked"] if acc["marked"] else None
+        out["over_redaction"] = acc["wrong"] / acc["replacements"] if acc["replacements"] else None
+    return out
+
+
+SPLITS = ("tune", "held-out")
+
+
+def summarise(results: Iterable[TextResult]) -> dict:
+    """``score`` per group (first-seen order), per probe half (``tune``, ``held-out``) and over ``all``."""
+    results = list(results)
+    groups: dict[str, list[TextResult]] = {}
+    for r in results:
+        if r.item.group:
+            groups.setdefault(r.item.group, []).append(r)
+    out = {g: score(rs) for g, rs in groups.items()}
+    for h in SPLITS:
+        sel = [r for r in results if r.item.note == h]
+        if sel:
+            out[h] = score(sel)
+    out["all"] = score(results)
+    return out
+
+
+def _pair(p) -> str:
+    return f"{p[0]}/{p[1]}" if p[1] else "-"
+
+
+def _ratio(x: Optional[float]) -> str:
+    return "-" if x is None else f"{x:.3f}"
+
+
+def format_set(name: str, by_setup: Mapping[str, dict], part: str = "all") -> str:
+    """One row per setup: the scores of ``part`` (``all``, a group or a half) of input set ``name``."""
+    toy = any("recall" in s[part] for s in by_setup.values() if part in s)
+    head = (f"{'setup':<14} {'texts':>5} {'held':>4} {'people':>9} {'words':>9} {'extra':>5} {'rows':>9} "
+            f"{'hints/t':>7} {'calls/t':>7} {'ms med':>8} {'ms mean':>8}" + (f" {'recall':>7} {'over-red':>8}" if toy else ""))
+    lines = [f"== {name}" + ("" if part == "all" else f" · {part}"), head]
+    for setup, summary in by_setup.items():
+        if part not in summary:
+            continue
+        s = summary[part]
+        line = (f"{setup:<14} {s['texts']:>5} {s['held_back']:>4} {_pair(s['people']):>9} {_pair(s['words']):>9} "
+                f"{s['extra']:>5} {_pair(s['rows']):>9} {s['hints_per_text']:>7.2f} {s['calls_per_text']:>7.2f} "
+                f"{s['ms_median']:>8.1f} {s['ms_mean']:>8.1f}")
+        if toy:
+            line += f" {_ratio(s.get('recall')):>7} {_ratio(s.get('over_redaction')):>8}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def misses(r: TextResult) -> list[str]:
+    """One line per thing ``r`` got wrong: held back, an output not as expected, a person missed, a
+    word or other stretch replaced, a mark missed or a wrong replacement."""
+    if r.held_back:
+        return [f"held back ({r.error})"]
+    acc = {"people": [0, 0], "words": [0, 0], "extra": 0, "marked": 0, "covered": 0, "replacements": 0,
+           "wrong": 0, "toy": False}
+    if _row(r, acc) is not False:
+        return []
+    out = []
+    if r.item.expected:
+        for o, e in zip(r.outputs, r.item.expected):
+            if not matches_expected(o, e):
+                out.append(f"got {o!r}, expected {e!r}")
+    by_path = {s.path: s for s in r.strings}
+    for t in r.item.targets:
+        s = by_path[t.path]
+        if t.label == "person" and not _covered(s.raw, t.start, t.end, s.replaced):
+            out.append(f"missed person {t.name!r}")
+        if t.label == "word" and _touches(s.replaced, t.start, t.end):
+            out.append(f"replaced word {t.name!r}")
+    for path in {t.path for t in r.item.targets}:
+        s = by_path[path]
+        out += [f"replaced {s.raw[a:b]!r}" for a, b in s.replaced
+                if not any(t.path == path and a < t.end and t.start < b for t in r.item.targets)]
+    for s in r.strings:
+        names = r.item.marks.get(s.path, ())
+        out += [f"missed mark {n!r} in {s.path}" for n in dict.fromkeys(names)
+                for a, b in _occurrences(s.raw, n) if not _covered(s.raw, a, b, s.replaced)]
+        out += [f"wrongly replaced {w!r} in {s.path}" for w in _wrong(s.raw, s.replaced, names)]
+    return out
+
+
+# --- command line -------------------------------------------------------------------------------
+
+FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
+TRF_SETUPS = ("trf", "combined", "combined-tags")
+
+
+def load_setups(names: Iterable[str], *, llm_url: str, allow: Iterable[str] = ()) -> list[Setup]:
+    """The bench setups ``names``, sharing one loaded ``en_core_web_trf`` pipeline."""
+    names = list(names)
+    spacy_model = None
+    if any(n in TRF_SETUPS for n in names):
+        from anonymizer.model import SpacyModel
+        from anonymizer.setups import TRF_PIPELINE
+        spacy_model = SpacyModel(TRF_PIPELINE)
+    return [bench_setup(n) if n == PASS1 else
+            bench_setup(n, llm_url=llm_url, allow=tuple(allow), spacy_model=spacy_model) for n in names]
+
+
+def _inputs(item: BenchText, results: Mapping[str, TextResult]) -> list[str]:
+    """The raw strings of ``item``: its texts, or a record's text and field strings."""
+    if item.record is None:
+        return [item.text, *item.more]
+    traced = next((r.strings for r in results.values() if not r.held_back), ())
+    return [s.raw for s in traced] or [item.text]
+
+
+def _result_json(item: BenchText, results: Mapping[str, TextResult]) -> dict:
+    return {"id": item.id, "group": item.group, "note": item.note, "inputs": _inputs(item, results),
+            "expected": list(item.expected),
+            "targets": [[t.name, t.label] for t in item.targets],
+            "marks": {k: list(v) for k, v in item.marks.items()},
+            "outputs": {k: list(r.outputs) if not r.held_back else f"HELD BACK ({r.error})" for k, r in results.items()},
+            "ms": {k: round(r.seconds * 1000, 1) for k, r in results.items()},
+            "hints": {k: r.hints for k, r in results.items()},
+            "referee_calls": {k: r.referee_calls for k, r in results.items()}}
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m anonymizer.bench", description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    c = sub.add_parser("collect", help="run the test suite, capturing every text it runs through Pass 1")
+    c.add_argument("out", type=Path, help="the JSONL file to write")
+    c.add_argument("--tests", type=Path, help="the test folder (default: the anonymizer's tests)")
+    r = sub.add_parser("run", help="run the input sets through the setups and score them")
+    r.add_argument("--setup", action="append", choices=BENCH_SETUPS, help="repeatable; default all")
+    r.add_argument("--tests", type=Path, metavar="CAPTURE", help="the test suite's texts (from collect)")
+    r.add_argument("--slides", action="store_true", help="the slides' example rows")
+    r.add_argument("--hint", action="store_true", help="the hint probe set")
+    r.add_argument("--span", action="store_true", help="the span probe set")
+    r.add_argument("--toy", type=Path, metavar="DIR", help="a toy set (orchestra synth --people)")
+    r.add_argument("--people", type=Path, default=FIXTURES / "people.example.yaml")
+    r.add_argument("--overlay", type=Path, default=FIXTURES / "people.overlay.example.yaml")
+    r.add_argument("--llm-url", default="http://127.0.0.1:8080")
+    r.add_argument("--allow", action="append", default=[], help="extra host for --llm-url")
+    r.add_argument("--limit", type=int, help="at most this many inputs per set (a quick look)")
+    r.add_argument("--json", type=Path, help="write every output and the scores here")
+    r.add_argument("--misses", action="store_true", help="print what each setup got wrong, input by input")
+    args = ap.parse_args(argv)
+    if args.cmd == "collect":
+        return collect_tests(args.out, args.tests)
+
+    from anonymizer.bench_slides import slide_inputs
+    from anonymizer.people import YamlPeopleDirectory
+    sets: dict[str, list[BenchText]] = {}
+    if args.tests:
+        sets["tests"] = suite_inputs(args.tests)
+    if args.slides:
+        directory = YamlPeopleDirectory(FIXTURES / "people.example.yaml", FIXTURES / "people.overlay.example.yaml")
+        shifts = ShiftList.load(directory, FIXTURES / "shiftlist.example", FIXTURES / "oncall.example")
+        sets["slides"] = slide_inputs(directory, shifts)
+    if args.hint:
+        sets["hint"] = hint_inputs()
+    if args.span:
+        sets["span"] = span_inputs()
+    if args.toy:
+        sets["toy"] = toy_inputs(args.toy, args.people, args.overlay)
+    if not sets:
+        ap.error("give at least one input set: --tests, --slides, --hint, --span or --toy")
+    if args.limit:
+        sets = {k: v[:args.limit] for k, v in sets.items()}
+    setups = load_setups(args.setup or BENCH_SETUPS, llm_url=args.llm_url, allow=args.allow)
+    summary: dict = {}
+    results: dict = {}
+    for name, items in sets.items():
+        per: dict[str, list[TextResult]] = {}
+        for s in setups:
+            t0 = time.perf_counter()
+            per[s.name] = [run_text(i, s) for i in items]
+            print(f"   {name}: {s.name} over {len(items)} inputs in {time.perf_counter() - t0:.1f} s",
+                  file=sys.stderr, flush=True)
+        summary[name] = {k: summarise(v) for k, v in per.items()}
+        results[name] = [_result_json(i, {k: v[n] for k, v in per.items()}) for n, i in enumerate(items)]
+        print(format_set(name, summary[name]))
+        if args.misses:
+            for k, rs in per.items():
+                for res in rs:
+                    for line in misses(res):
+                        print(f"   {k} [{res.item.id}, {res.item.group}] {line}")
+        print()
+    if args.json:
+        args.json.write_text(json.dumps({"summary": summary, "results": results}, indent=1, ensure_ascii=False) + "\n",
+                             encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -363,3 +363,97 @@ def test_captured_texts_become_inputs_once_each(tmp_path):
         ("Will ran.", None, ("Will ran.",), "pass1"),
         ("Will ran.", frozenset({"will"}), ("[Shift leader] ran.",), "facade StubModel+FixedReferee:person")]
     assert inputs[0].roles == {7: ("Shift leader",)} and inputs[0].people[0].givenname == "Will"
+
+
+# --- box 3: scores per input set and per setup ----------------------------------------------------
+
+from anonymizer.audit import TracedString                               # noqa: E402
+
+
+def result(item, outputs, stretches, *, hints=0, calls=0, seconds=0.01, error=None, paths=None):
+    paths = paths or ["/text"] * len(outputs)
+    raws = [item.text, *item.more] if item.record is None else [item.text]
+    strings = tuple(TracedString(p, raw, o, tuple(st)) for p, raw, o, st in zip(paths, raws, outputs, stretches))
+    return bench.TextResult(item, "x", tuple(outputs) if error is None else (),
+                            strings if error is None else (), seconds, hints, calls, error)
+
+
+def T(text, **kw):
+    return BenchText("unit", text[:8], text, **kw)
+
+
+def test_people_caught_words_kept_and_extra_replacements_from_the_targets():
+    item = T("Smith met Mark 1 at P5.", targets=(bench.Target(0, 5, "person", "Smith"),
+                                                 bench.Target(10, 16, "word", "Mark 1")))
+    caught = result(item, ["[person] met Mark 1 at P5."], [[(0, 5)]])
+    over = result(item, ["[person] met [person] 1 at [person]."], [[(0, 5), (10, 14), (20, 22)]])
+    s = bench.score([caught])
+    assert (s["people"], s["words"], s["extra"], s["rows"]) == ([1, 1], [1, 1], 0, [1, 1])
+    s = bench.score([over])
+    assert (s["people"], s["words"], s["extra"], s["rows"]) == ([1, 1], [0, 1], 1, [0, 1])
+
+
+def test_rows_right_against_the_expected_outputs():
+    item = T("Asked Mr. H.", expected=("Asked {{Mr. [person]|[person]}}.",))
+    assert bench.score([result(item, ["Asked [person]."], [[(6, 12)]])])["rows"] == [1, 1]
+    assert bench.score([result(item, ["Asked Mr. H."], [[]])])["rows"] == [0, 1]
+    assert bench.score([result(T("no pin"), ["no pin"], [[]])])["rows"] == [0, 0]
+
+
+def test_a_held_back_input_is_counted_and_never_right():
+    item = T("Smith ran.", targets=(bench.Target(0, 5, "person", "Smith"),), expected=("[person] ran.",))
+    s = bench.score([result(item, [], [], error="Pass2Unavailable")])
+    assert s["held_back"] == 1 and s["rows"] == [0, 1] and s["people"] == [0, 0]
+
+
+def test_hints_referee_calls_and_time_per_text():
+    a = result(T("one"), ["one"], [[]], hints=2, calls=1, seconds=0.1)
+    b = result(T("two"), ["two"], [[]], hints=0, calls=0, seconds=0.3)
+    s = bench.score([a, b])
+    assert (s["texts"], s["hints"], s["referee_calls"]) == (2, 2, 1)
+    assert s["hints_per_text"] == 1.0 and s["calls_per_text"] == 0.5
+    assert s["ms_median"] == pytest.approx(200) and s["ms_max"] == pytest.approx(300)
+
+
+def test_the_toy_set_gives_audit_recall_and_over_redaction():
+    raw = "Mark confirmed. Thanks to Mohammad for checking."
+    item = BenchText("toy", "elog/1", raw, marks={"/text": ("Mark", "Mohammad")}, record=object())
+    r = result(item, ["Mark confirmed. Thanks to [DQM shifter] for [person]."], [[(26, 34), (39, 47)]])
+    s = bench.score([r])
+    assert (s["marked"], s["covered"], s["replacements"], s["wrong"]) == (2, 1, 2, 1)
+    assert s["recall"] == 0.5 and s["over_redaction"] == 0.5
+    assert s["rows"] == [0, 1]
+
+
+def test_scores_per_group_per_half_and_over_all():
+    a = result(T("a", group="g1", note="tune", targets=(bench.Target(0, 1, "person", "a"),)), ["[person]"], [[(0, 1)]])
+    b = result(T("b", group="g2", note="held-out", targets=(bench.Target(0, 1, "person", "b"),)), ["b"], [[]])
+    s = bench.summarise([a, b])
+    assert s["g1"]["people"] == [1, 1] and s["g2"]["people"] == [0, 1]
+    assert s["tune"]["people"] == [1, 1] and s["held-out"]["people"] == [0, 1]
+    assert s["all"]["people"] == [1, 2]
+
+
+def test_the_report_has_one_row_per_setup():
+    a = result(T("a", targets=(bench.Target(0, 1, "person", "a"),)), ["[person]"], [[(0, 1)]])
+    text = bench.format_set("unit", {"pass1": bench.summarise([a]), "trf": bench.summarise([a])})
+    lines = text.splitlines()
+    assert lines[0].startswith("== unit") and any(l.startswith("pass1") for l in lines)
+    assert any(l.startswith("trf") for l in lines)
+
+
+def test_main_runs_pass_1_over_the_slides_and_the_probe_sets(tmp_path, capsys):
+    out = tmp_path / "bench.json"
+    assert bench.main(["run", "--setup", "pass1", "--slides", "--hint", "--span", "--json", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "== slides" in printed and "== hint" in printed and "== span" in printed
+    report = json.loads(out.read_text())
+    assert set(report["summary"]) == {"slides", "hint", "span"}
+    assert report["summary"]["slides"]["pass1"]["all"]["rows"][1] >= 60
+    row = report["results"]["slides"][0]
+    assert {"id", "group", "inputs", "expected", "outputs"} <= set(row) and "pass1" in row["outputs"]
+
+
+def test_main_refuses_an_unknown_setup(capsys):
+    with pytest.raises(SystemExit):
+        bench.main(["run", "--setup", "gpt", "--slides"])
