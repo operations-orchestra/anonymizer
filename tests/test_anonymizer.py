@@ -12,10 +12,13 @@ from adapters.base import RawRecord
 
 from anonymizer import Pass2Unavailable
 from anonymizer.anonymizer import Pass1Anonymizer
+from anonymizer.referee import FixedReferee
 from anonymizer.model import StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.shiftlist import ShiftList
 from anonymizer.types import Span
+
+KEEP = FixedReferee("word")   # leaves every hint no finder span confirms
 
 ZURICH = ZoneInfo("Europe/Zurich")
 MORNING = int(datetime(2040, 3, 1, 10, 0, tzinfo=ZURICH).timestamp())   # Jane, Li Hua
@@ -36,7 +39,7 @@ def shifts(directory, fixture_path):
 
 @pytest.fixture
 def anon(directory, shifts):
-    return Pass1Anonymizer(directory, shifts, StubModel())
+    return Pass1Anonymizer(directory, shifts, StubModel(), referee=KEEP)
 
 
 def record(text="", t_event=MORNING, t_recorded=MORNING, author=None, fields=None, **kw):
@@ -108,7 +111,7 @@ def test_nobody_on_shift_leaves_names_but_not_emails(anon):
 
 def test_pass2_reads_only_the_rewritten_text_and_its_tokens_are_counted(directory, shifts):
     model = FakeModel("Smith")
-    anon = Pass1Anonymizer(directory, shifts, model=model)
+    anon = Pass1Anonymizer(directory, shifts, model=model, referee=KEEP)
     a = anon.anonymize(record("Jane Doe and Smith checked HBP02."))
     assert model.read == ["[DQM shifter/DCS shifter] and Smith checked HBP02."]
     assert a.record.text == "[DQM shifter/DCS shifter] and [person] checked HBP02."
@@ -117,14 +120,14 @@ def test_pass2_reads_only_the_rewritten_text_and_its_tokens_are_counted(director
 
 def test_pass2_runs_on_every_field_string(directory, shifts):
     model = FakeModel("Smith")
-    anon = Pass1Anonymizer(directory, shifts, model=model)
+    anon = Pass1Anonymizer(directory, shifts, model=model, referee=KEEP)
     a = anon.anonymize(record("ok", fields={"by": "Smith", "n": 3}))
     assert sorted(model.read) == ["Smith", "ok"]
     assert a.record.fields == {"by": "[person]", "n": 3}
 
 
 def test_pass2_failure_holds_the_record_back(directory, shifts):
-    anon = Pass1Anonymizer(directory, shifts, model=BrokenModel())
+    anon = Pass1Anonymizer(directory, shifts, model=BrokenModel(), referee=KEEP)
     with pytest.raises(Pass2Unavailable):
         anon.anonymize(record("Jane Doe paged."))
 
@@ -157,7 +160,7 @@ def test_variants_are_built_once_per_crew(anon, builds):
 
 
 def test_the_cache_is_bounded(directory, shifts, builds):
-    anon = Pass1Anonymizer(directory, shifts, StubModel(), cache_size=1)
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), cache_size=1, referee=KEEP)
     for t in (MORNING, EVENING, MORNING):
         anon.anonymize(record("x", t_event=t, t_recorded=t))
     assert len(builds) == 3
@@ -167,13 +170,13 @@ def test_the_cache_is_bounded(directory, shifts, builds):
 
 def test_trace_counts_unresolved_hints(directory, shifts):
     text = "The tracker tripped. Mark the run bad."          # Mark at a sentence start: a hint
-    t = Pass1Anonymizer(directory, shifts, StubModel()).trace(record(text, t_event=EVENING, t_recorded=EVENING))
+    t = Pass1Anonymizer(directory, shifts, StubModel(), referee=KEEP).trace(record(text, t_event=EVENING, t_recorded=EVENING))
     assert t.unresolved_hints == 1 and t.raw.text == text
     assert t.anonymized.record.text == text
 
 
 def test_a_hint_pass2_covers_is_resolved(directory, shifts):
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark"), referee=KEEP)
     t = anon.trace(record("The tracker tripped. Mark the run bad.", t_event=EVENING, t_recorded=EVENING))
     assert t.unresolved_hints == 0
     assert t.anonymized.record.text == "The tracker tripped. [Shift leader] the run bad."   # Q37
@@ -183,13 +186,13 @@ def test_a_hint_pass2_covers_is_resolved(directory, shifts):
 
 def test_trace_maps_pass2_spans_back_to_the_raw_text(directory, shifts):
     text = "Jane Doe and Smith checked HBP02."
-    t = Pass1Anonymizer(directory, shifts, model=FakeModel("Smith")).trace(record(text))
+    t = Pass1Anonymizer(directory, shifts, model=FakeModel("Smith"), referee=KEEP).trace(record(text))
     assert [text[a:b] for a, b in t.replaced] == ["Jane Doe", "Smith"]
 
 
 def test_a_pass2_span_over_a_token_is_clipped_before_it_is_mapped_back(directory, shifts):
     text = "Jane Doe and Smith checked HBP02."
-    t = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and Smith")).trace(record(text))
+    t = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and Smith"), referee=KEEP).trace(record(text))
     assert t.anonymized.record.text == "[DQM shifter/DCS shifter] [person] checked HBP02."
     assert [text[a:b] for a, b in t.replaced] == ["Jane Doe", "and Smith"]
 
@@ -220,7 +223,7 @@ def test_audit_leaves_out_records_held_back(directory, shifts, tmp_path):
             if "Smith" in text:
                 raise TimeoutError
             return []
-    anon = Pass1Anonymizer(directory, shifts, model=FailsOnSmith())
+    anon = Pass1Anonymizer(directory, shifts, model=FailsOnSmith(), referee=KEEP)
     path = anon.audit([record("Smith", native_id="1"), record("ok", native_id="2")], tmp_path / "audit")
     assert [l for l in path.read_text().splitlines() if '"native_id": "2"' in l]
     assert len(path.read_text().splitlines()) == 1
@@ -231,7 +234,7 @@ def test_audit_leaves_out_records_held_back(directory, shifts, tmp_path):
 def test_synthetic_records_end_to_end(directory, shifts, tmp_path):
     import json
     from anonymizer.audit import score
-    anon = Pass1Anonymizer(directory, shifts, StubModel())        # stub Pass 2, tracked word lists
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), referee=KEEP)        # stub Pass 2, tracked word lists
     records = [
         record("Jane Doe and Li Hua Yu checked HBP02; cc jdoe@example.org.", native_id="1",
                author="jdoe", fields={"shifter": "Li Hua Yu", "runs": [1, 2]}),
@@ -307,7 +310,7 @@ def test_on_shift_and_on_call_at_once_gets_the_union(directory, fixture_path, tm
     # Jane on call for the week as well as on the morning shift: one token with both roles.
     (tmp_path / "w.yaml").write_text("start: 2040-02-27T09:00\nend: 2040-03-05T09:00\ntimezone: Europe/Zurich\n"
                                      "crew:\n  - roles: [DAQ on-call]\n    people: [123456]\n")
-    anon = Pass1Anonymizer(directory, ShiftList.load(directory, fixture_path("shiftlist.example"), tmp_path), StubModel())
+    anon = Pass1Anonymizer(directory, ShiftList.load(directory, fixture_path("shiftlist.example"), tmp_path), StubModel(), referee=KEEP)
     a = anon.anonymize(record("Jane Doe paged.", author="jdoe"))
     assert a.record.text == "[DAQ on-call/DQM shifter/DCS shifter] paged."
     assert a.author_role == "DAQ on-call/DQM shifter/DCS shifter"
@@ -317,7 +320,7 @@ def test_on_shift_and_on_call_at_once_gets_the_union(directory, fixture_path, tm
 
 def test_a_name_beside_a_token_is_replaced_and_the_token_kept(directory, shifts):
     # Mark Ellis is not on shift in the morning; Jane Doe is.
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark [DQM shifter/DCS shifter]"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark [DQM shifter/DCS shifter]"), referee=KEEP)
     a = anon.anonymize(record("Mark Jane Doe called."))
     assert a.record.text == "[person] [DQM shifter/DCS shifter] called."
     assert (a.replaced, a.removed, a.found_by_model) == (1, 1, 1)
@@ -325,7 +328,7 @@ def test_a_name_beside_a_token_is_replaced_and_the_token_kept(directory, shifts)
 
 def test_mark_beside_the_shift_leader_token_becomes_the_same_role(directory, shifts):
     # "Mark Elils": the typo is a fuzzy hit, Mark at the sentence start a hint (known limitation).
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark [Shift leader]"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark [Shift leader]"), referee=KEEP)
     t = anon.trace(record("Mark Elils confirmed.", t_event=EVENING, t_recorded=EVENING))
     assert t.anonymized.record.text == "[Shift leader] [Shift leader] confirmed."
     assert t.unresolved_hints == 0
@@ -333,21 +336,21 @@ def test_mark_beside_the_shift_leader_token_becomes_the_same_role(directory, shi
 
 
 def test_a_span_entirely_inside_a_token_changes_nothing_and_counts_nothing(directory, shifts):
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("DQM shifter"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("DQM shifter"), referee=KEEP)
     a = anon.anonymize(record("Jane Doe called."))
     assert a.record.text == "[DQM shifter/DCS shifter] called."
     assert (a.replaced, a.removed, a.found_by_model) == (1, 0, 0)
 
 
 def test_a_hint_resolved_to_a_role_counts_as_replaced(directory, shifts):
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark"), referee=KEEP)
     a = anon.anonymize(record("The tracker tripped. Mark the run bad.", t_event=EVENING, t_recorded=EVENING))
     assert a.record.text == "The tracker tripped. [Shift leader] the run bad."
     assert (a.replaced, a.removed, a.found_by_model) == (1, 0, 1)
 
 
 def test_a_hint_no_span_overlaps_is_left_and_counted(directory, shifts):
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Smith"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Smith"), referee=KEEP)
     t = anon.trace(record("The tracker tripped. Mark the run bad. Smith agreed.", t_event=EVENING, t_recorded=EVENING))
     assert t.anonymized.record.text == "The tracker tripped. Mark the run bad. [person] agreed."
     assert t.unresolved_hints == 1
@@ -355,7 +358,7 @@ def test_a_hint_no_span_overlaps_is_left_and_counted(directory, shifts):
 
 
 def test_counters_after_clipping_count_each_name_once(directory, shifts):
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and Smith"))
+    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("shifter] and Smith"), referee=KEEP)
     a = anon.anonymize(record("Jane Doe and Smith checked HBP02."))
     assert a.record.text == "[DQM shifter/DCS shifter] [person] checked HBP02."
     assert (a.replaced, a.removed, a.found_by_model) == (1, 1, 1)

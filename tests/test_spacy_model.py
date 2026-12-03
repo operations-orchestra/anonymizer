@@ -94,6 +94,9 @@ from anonymizer.anonymizer import Pass1Anonymizer                 # noqa: E402
 from anonymizer.model import StubModel                            # noqa: E402
 from anonymizer.people import YamlPeopleDirectory                 # noqa: E402
 from anonymizer.shiftlist import ShiftList                        # noqa: E402
+from anonymizer.referee import FixedReferee                      # noqa: E402
+
+KEEP = FixedReferee("word")   # leaves every hint no finder span confirms
 
 ONCALL_GAP = int(datetime(2040, 3, 15, 12, 0, tzinfo=ZoneInfo("Europe/Zurich")).timestamp())   # nobody on shift or call
 
@@ -119,14 +122,14 @@ def test_the_model_is_a_required_setting(directory, shifts):
 
 
 def test_the_anonymizer_uses_the_model_it_is_given(directory, shifts, sm):
-    a = Pass1Anonymizer(directory, shifts, model=sm).anonymize(record("The shifter called Bartholomew Quince about the trip."))
+    a = Pass1Anonymizer(directory, shifts, model=sm, referee=KEEP).anonymize(record("The shifter called Bartholomew Quince about the trip."))
     assert a.record.text == "The shifter called [person] about the trip."
     assert (a.removed, a.found_by_model) == (1, 1)
 
 
 def test_the_stub_still_finds_nothing(directory, shifts):
     text = "The shifter called Bartholomew Quince about the trip."
-    assert Pass1Anonymizer(directory, shifts, model=StubModel()).anonymize(record(text)).record.text == text
+    assert Pass1Anonymizer(directory, shifts, model=StubModel(), referee=KEEP).anonymize(record(text)).record.text == text
 
 
 # --- box 6: names mid-sentence and at a sentence start; a failure on one record is held back (Q41) ---
@@ -160,7 +163,7 @@ class _FailsOn:
 def test_an_exception_on_one_record_holds_that_record_back(directory, shifts):
     model = SpacyModel()
     model._nlp = _FailsOn(model._nlp, "Quince")
-    anon = Pass1Anonymizer(directory, shifts, model=model)
+    anon = Pass1Anonymizer(directory, shifts, model=model, referee=KEEP)
     assert anon.anonymize(record("Sienna Varga restarted the run.")).record.text == "[person] restarted the run."
     with pytest.raises(Pass2Unavailable) as e:
         anon.anonymize(record("Bartholomew Quince restarted the run."))

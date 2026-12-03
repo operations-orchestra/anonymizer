@@ -3,11 +3,13 @@
 For each record: who was on shift (``on_shift_any(t_event, t_recorded)``, Q1), their variants,
 then for the text and every string value in ``fields``: the matcher, Pass 1's replacement, Pass 2
 on Pass 1's rewritten text, and Pass 2's replacement, its spans clipped to the text outside Pass 1's
-tokens (Q22, Q38). The author is removed, and its role
+tokens (Q22, Q38). Every hint no finder span confirms goes to the hint referee with its candidate
+person, and is replaced only if the referee says ``person`` (Q56). The author is removed, and its role
 taken from ``on_shift(t_recorded)`` only (Q1, Q21).
 
 Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[person]``,
-``[email]`` and ``[phone]`` tokens (Q46), and ``found_by_model`` the tokens Pass 2 wrote. A Pass 2 failure raises
+``[email]`` and ``[phone]`` tokens (Q46), ``found_by_model`` the tokens Pass 2 wrote (finder and
+referee), and ``unresolved_hints`` the hints left in the text (the referee said ``word``). A Pass 2 failure raises
 ``Pass2Unavailable`` and nothing is returned: the record is held back (Q16).
 """
 from __future__ import annotations
@@ -27,6 +29,7 @@ from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
 from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.people import PeopleDirectory
+from anonymizer.referee import HintReferee, run_referee
 from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern
 from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original, token_stretches
 from anonymizer.shiftlist import ShiftList
@@ -37,6 +40,10 @@ from anonymizer.wordlists import common_words
 __all__ = ["Pass1Anonymizer"]
 
 Roles = Mapping[int, tuple[str, ...]]
+
+# Seconds each Pass 2 call (one finder call per string, one referee call per hint) may take.
+# Above LlamaReferee's worst case with its defaults (two 10 s attempts), so its own timeout fires first.
+DEFAULT_PASS2_DEADLINE = 30.0
 
 
 @dataclass
@@ -67,10 +74,16 @@ def _union(spans: Iterable[tuple[int, int]]) -> tuple[tuple[int, int], ...]:
 
 
 class Pass1Anonymizer:
-    """Pass 1 (shift list and people directory) followed by Pass 2 (``model``).
+    """Pass 1 (shift list and people directory) followed by Pass 2: the span finder ``model``
+    and the hint ``referee`` (design doc L3, "plug and play").
 
-    ``model`` is a required setting, so no caller runs without Pass 2 by accident: a
-    ``model.SpacyModel`` in use, a ``model.StubModel`` (finds nothing) in tests.
+    Both are required settings, so no caller runs without Pass 2 by accident: ``model`` is a
+    ``model.SpacyModel`` in use, a ``model.StubModel`` (finds nothing) in tests; ``referee`` is a
+    ``referee.TagReferee`` or ``referee.LlamaReferee`` in use, a ``referee.FixedReferee`` in tests.
+
+    ``pass2_deadline`` is the hard deadline, in seconds, on each Pass 2 call: a finder or referee
+    that has not answered by then holds the record back (``Pass2Unavailable``, Q16), even if it
+    hangs without raising. ``None`` waits for ever.
 
     ``phone_countries`` are the countries whose national phone numbers Pass 1 replaces
     (``phones.phone_pattern``, Q45); numbers written with ``+`` are replaced whatever the country.
@@ -79,12 +92,17 @@ class Pass1Anonymizer:
     the ``cache_size`` crews used last: records arrive roughly in time order, so a few suffice.
     """
 
-    def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: SpanModel,
+    def __init__(self, people: PeopleDirectory, shifts: ShiftList, model: SpanModel, referee: HintReferee,
                  words: Optional[frozenset[str]] = None, cache_size: int = 64,
-                 phone_countries: tuple[str, ...] = DEFAULT_COUNTRIES):
+                 phone_countries: tuple[str, ...] = DEFAULT_COUNTRIES,
+                 pass2_deadline: Optional[float] = DEFAULT_PASS2_DEADLINE):
+        if pass2_deadline is not None and not pass2_deadline > 0:
+            raise ValueError(f"pass2_deadline must be a positive number of seconds or None, not {pass2_deadline!r}")
         self.people = people
         self.shifts = shifts
         self.model = model
+        self.referee = referee
+        self.pass2_deadline = pass2_deadline
         self.words = words if words is not None else common_words()
         self.phones = phone_pattern(phone_countries)
         self._cache: OrderedDict[frozenset[int], tuple[Variant, ...]] = OrderedDict()
@@ -101,15 +119,23 @@ class Pass1Anonymizer:
             self._cache.popitem(last=False)
         return vs
 
+    def _candidate(self, hint: Span) -> str:
+        """The person a hint may be, as the referee is told: given and family name, several
+        people joined with " or " (a shared name)."""
+        names = [f"{p.givenname} {p.familyname}" for p in map(self.people.get, hint.person_ids)]
+        return " or ".join(names) or "a person on shift"
+
     def _rewrite(self, text: str, vs: tuple[Variant, ...], roles: Roles,
                  counts: _Counts) -> tuple[str, tuple[tuple[int, int], ...]]:
         """``text`` through both passes, and the stretches of it either pass replaced."""
         if not text:
             return text, ()
         r1 = pass1(text, match(text, vs, self.words, self.phones), roles)
-        found = run_pass2(self.model, r1)
+        found = run_pass2(self.model, r1, self.pass2_deadline)
         edits = pass1_edits(text, r1.replaced, roles)
-        final, applied = pass2(r1, found, roles, token_stretches(edits))
+        final, applied = pass2(r1, found, roles, token_stretches(edits),
+                               judge=lambda h: run_referee(self.referee, r1.text, h, self._candidate(h),
+                                                           self.pass2_deadline))
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)

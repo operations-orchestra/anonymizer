@@ -7,7 +7,8 @@ replacement (``replace.pass2``).
 from __future__ import annotations
 
 import ipaddress
-from typing import Iterable, Optional, Protocol, Sequence, Union, runtime_checkable
+import threading
+from typing import Any, Callable, Iterable, Optional, Protocol, Sequence, Union, runtime_checkable
 from urllib.parse import urlsplit
 
 from .types import Pass1Result, Span
@@ -140,14 +141,48 @@ def check_endpoint(url: str, allow: Iterable[str] = ()) -> str:
     return url
 
 
-def run_pass2(model: SpanModel, result: Pass1Result) -> tuple[Span, ...]:
+class DeadlineExceeded(TimeoutError):
+    """A Pass 2 call did not return within its deadline."""
+
+
+def call_with_deadline(fn: Callable[[], Any], deadline: Optional[float]) -> Any:
+    """``fn()``, or ``DeadlineExceeded`` if it has not returned after ``deadline`` seconds.
+
+    ``fn`` runs in a daemon thread, so a client that hangs without raising cannot block the
+    caller: the record is held back and the thread is left to end on its own (it cannot be
+    killed). ``deadline`` ``None`` calls ``fn`` directly, in this thread.
+    """
+    if deadline is None:
+        return fn()
+    box: dict[str, Any] = {}
+
+    def target() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # handed to the caller below
+            box["error"] = e
+
+    t = threading.Thread(target=target, name="pass2-call", daemon=True)
+    t.start()
+    t.join(deadline)
+    if t.is_alive():
+        raise DeadlineExceeded(f"no answer within the {deadline:g} s deadline")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def run_pass2(model: SpanModel, result: Pass1Result, deadline: Optional[float] = None) -> tuple[Span, ...]:
     """Ask ``model`` for spans in ``result.text``; raise ``Pass2Unavailable`` on any failure.
 
-    A failure is any exception from the model (a timeout is the model client's own, raised
-    as an exception), or output that is not a list of spans that fit ``result.text``.
+    A failure is any exception from the model (its own timeouts included), no answer within
+    ``deadline`` seconds (``call_with_deadline``; ``None`` waits for ever), or output that is
+    not a list of spans that fit ``result.text``.
     """
     try:
-        spans = model.find(result.text, result.hints)
+        spans = call_with_deadline(lambda: model.find(result.text, result.hints), deadline)
+    except DeadlineExceeded as e:
+        raise Pass2Unavailable(f"Pass 2 missed its deadline ({e}); record held back") from e
     except Exception as e:
         raise Pass2Unavailable(f"Pass 2 failed ({type(e).__name__}); record held back") from e
     if not isinstance(spans, (list, tuple)) or not all(isinstance(s, Span) for s in spans):
