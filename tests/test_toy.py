@@ -174,9 +174,9 @@ def test_the_report_shows_what_the_model_catches_that_pass1_missed(toy_set, peop
 
 
 def test_the_report_shows_the_model_false_positives(toy_set, people):
-    r = toy.report(toy_set, *people, model=_Finds("HBP02"))
-    assert r.model_false_positives == (("elog", "1", "HBP02"),)
-    assert r.false_positives == (("elog", "1", "HBP02"), ("elog", "4", "Li Hua Yu"))
+    r = toy.report(toy_set, *people, model=_Finds("Called"))   # a word; HBP02 holds a digit and is dropped since step 21
+    assert r.model_false_positives == (("elog", "1", "Called"),)
+    assert r.false_positives == (("elog", "1", "Called"), ("elog", "4", "Li Hua Yu"))
     assert r.pass1_false_positives == (("elog", "4", "Li Hua Yu"),)
 
 
@@ -199,9 +199,9 @@ def test_the_default_is_the_trf_setup(toy_set, people, capsys):
 
 
 def test_the_report_lists_what_the_model_adds(toy_set, people):
-    text = str(toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "HBP02")))
+    text = str(toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "Called")))
     assert "caught by the model: elog 3: 'Pieter van der Berg'" in text
-    assert "model false positive: elog 1: 'HBP02'" in text
+    assert "model false positive: elog 1: 'Called'" in text
 
 
 # --- step 20, box 1: the hint referee is a setting next to the model ---
