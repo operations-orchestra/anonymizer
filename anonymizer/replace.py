@@ -11,7 +11,8 @@ a token is dropped, one over a token keeps only its words outside it, as hints d
 resolves the hints it overlaps (``resolve_hints``, Q36, Q37: it grows to cover them and takes their
 ``person_ids``), merges spans that overlap into one, and writes them right to left. A Pass 2 span
 becomes ``[person]`` unless it carries the ids of someone on shift (design, "Pass 2"). A hint no
-span overlaps is left in the text.
+clipped span overlaps goes to the hint referee (``judge``, Q56): ``person`` replaces it with its
+own ``person_ids`` (its role token), ``word`` leaves it in the text.
 
 Tokens (design table): a person on shift becomes ``[<role>]``, several roles ``[r1/r2]``, anyone
 else ``[person]``, any e-mail address ``[email]``, any phone number ``[phone]``. A possessive after a span ('s, ’s, or a bare '
@@ -169,13 +170,17 @@ def _merged(spans: Iterable[Span], text: str) -> tuple[Span, ...]:
 
 
 def pass2(result: Pass1Result, spans: Iterable[Span], roles: Roles,
-          tokens: Iterable[tuple[int, int]] = ()) -> tuple[str, tuple[Span, ...]]:
+          tokens: Iterable[tuple[int, int]] = (), *, judge: Callable[[Span], str]) -> tuple[str, tuple[Span, ...]]:
     """Pass 2's ``spans`` written into ``result.text`` (Q22), clipped to the text outside
-    ``tokens``, Pass 1's tokens in that text (``token_stretches``, Q38). Returns the final text and
-    the spans applied: clipped, grown over the hints they overlap (``resolve_hints``), and merged
-    where they overlap."""
+    ``tokens``, Pass 1's tokens in that text (``token_stretches``, Q38). Every hint no clipped
+    span overlaps is passed to ``judge``, the hint referee (Q56), in text order: ``"person"``
+    replaces it, anything else leaves it. Returns the final text and the spans applied: clipped,
+    grown over the hints they overlap (``resolve_hints``), the hints the referee called people,
+    merged where they overlap."""
     clipped = clip(_fitting(spans, result.text), tokens, result.text)
-    applied = _merged(resolve_hints(clipped, result.hints, result.text), result.text)
+    unconfirmed = [h for h in result.hints if not any(h.start < s.end and s.start < h.end for s in clipped)]
+    people = [h for h in unconfirmed if judge(h) == "person"]
+    applied = _merged(resolve_hints(clipped, result.hints, result.text) + people, result.text)
     return _rewrite(result.text, [_edit(result.text, s, roles) for s in applied]), applied
 
 

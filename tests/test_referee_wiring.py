@@ -65,3 +65,37 @@ def test_the_anonymizer_keeps_both_parts(directory, shifts):
     anon = Pass1Anonymizer(directory, shifts, model, referee)
     assert (anon.model, anon.referee) == (model, referee)
     assert isinstance(anon.referee, HintReferee)
+
+
+# --- box 2: every hint no finder span confirms goes to the referee, with its candidate ------
+
+MARK_HINT = "The tracker tripped. Mark the run bad."   # Mark (on shift in the evening) at a sentence start
+
+
+def test_a_hint_the_referee_calls_a_person_is_replaced(directory, shifts):
+    referee = SpyReferee("person")
+    a = Pass1Anonymizer(directory, shifts, StubModel(), referee).anonymize(record(MARK_HINT))
+    assert a.record.text == "The tracker tripped. [Shift leader] the run bad."
+    assert referee.asked == [(MARK_HINT, "Mark", "Mark Ellis")]   # Pass 1's text, the hint, the candidate
+
+
+def test_a_hint_the_referee_calls_a_word_is_left(directory, shifts):
+    referee = SpyReferee("word")
+    a = Pass1Anonymizer(directory, shifts, StubModel(), referee).anonymize(record(MARK_HINT))
+    assert a.record.text == MARK_HINT
+    assert len(referee.asked) == 1
+
+
+def test_the_referee_reads_only_pass1s_rewritten_text(directory, shifts):
+    referee = SpyReferee("person")
+    text = "Mohammad paged. Mark the run bad."
+    a = Pass1Anonymizer(directory, shifts, StubModel(), referee).anonymize(record(text))
+    assert referee.asked == [("[DQM shifter] paged. Mark the run bad.", "Mark", "Mark Ellis")]
+    assert a.record.text == "[DQM shifter] paged. [Shift leader] the run bad."
+
+
+def test_the_referee_is_asked_about_hints_in_fields_too(directory, shifts):
+    referee = SpyReferee("person")
+    a = Pass1Anonymizer(directory, shifts, StubModel(), referee).anonymize(record("ok", fields={"note": "Mark: ok"}))
+    assert a.record.fields == {"note": "[Shift leader]: ok"}
+    assert referee.asked == [("Mark: ok", "Mark", "Mark Ellis")]

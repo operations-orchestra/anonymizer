@@ -22,6 +22,10 @@ from anonymizer.types import KINDS, Pass1Result, Span
 
 KEEP = FixedReferee("word")   # leaves every hint no finder span confirms
 
+
+def keep(hint):
+    return "word"
+
 MORNING = int(datetime(2040, 3, 1, 10, 0, tzinfo=ZoneInfo("Europe/Zurich")).timestamp())  # Jane, Li Hua
 ROLES = {123456: ("HCAL DOC",)}
 
@@ -58,7 +62,7 @@ def test_pass1_writes_phone_as_a_token():
 
 def test_pass2_writes_phone_as_a_token():
     r = Pass1Result("call 71234 now", (), ())
-    text, _ = pass2(r, [Span(5, 10, "71234", "phone", "model")], ROLES)
+    text, _ = pass2(r, [Span(5, 10, "71234", "phone", "model")], ROLES, judge=keep)
     assert text == "call [phone] now"
 
 

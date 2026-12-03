@@ -19,6 +19,11 @@ ROLES = {JANE: ("HCAL DOC",), LI_HUA: ("DQM shifter",), MOHAMMAD: ("DQM shifter"
          PIETER: ("Shift leader",), MARK: ("Tracker DOC",)}
 
 
+def keep(hint):
+    """A referee that leaves every hint it is asked about (``word``)."""
+    return "word"
+
+
 @pytest.fixture(scope="module")
 def directory(fixture_path):
     return YamlPeopleDirectory(fixture_path("people.example.yaml"),
@@ -89,21 +94,21 @@ def model_span(text, sub, kind="name", ids=(), nth=0):
 def test_pass2_spans_index_the_rewritten_text(on_shift):
     r = run("Jane Doe met Ola Nordmann and Kari at P5.", on_shift)
     assert r.text == "[HCAL DOC] met Ola Nordmann and Kari at P5."
-    text, applied = pass2(r, [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Kari")], ROLES)
+    text, applied = pass2(r, [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Kari")], ROLES, judge=keep)
     assert text == "[HCAL DOC] met [person] and [person] at P5."
     assert [s.text for s in applied] == ["Ola Nordmann", "Kari"]
 
 
 def test_a_pass2_span_linked_to_someone_on_shift_gets_their_role(on_shift):
     r = run("Asked Mr. H. about it.", on_shift)
-    text, _ = pass2(r, [model_span(r.text, "Mr. H.", ids=(MOHAMMAD,))], ROLES)
+    text, _ = pass2(r, [model_span(r.text, "Mr. H.", ids=(MOHAMMAD,))], ROLES, judge=keep)
     assert text == "Asked [DQM shifter/DCS shifter] about it."
 
 
 def test_overlapping_pass2_spans_merge(on_shift):
     r = run("Ola Nordmann called.", on_shift)
     spans = [model_span(r.text, "Ola Nordmann"), model_span(r.text, "Nordmann called")]
-    text, applied = pass2(r, spans, ROLES)
+    text, applied = pass2(r, spans, ROLES, judge=keep)
     assert text == "[person]."
     assert [s.text for s in applied] == ["Ola Nordmann called"]
 
@@ -111,14 +116,14 @@ def test_overlapping_pass2_spans_merge(on_shift):
 def test_a_pass2_span_that_does_not_fit_the_text_is_refused(on_shift):
     r = run("Ola Nordmann called.", on_shift)
     with pytest.raises(ValueError):
-        pass2(r, [Span(0, 3, "Kar", "name", "model")], ROLES)
+        pass2(r, [Span(0, 3, "Kar", "name", "model")], ROLES, judge=keep)
     with pytest.raises(ValueError):
-        pass2(r, [Span(15, 30, "x" * 15, "name", "model")], ROLES)
+        pass2(r, [Span(15, 30, "x" * 15, "name", "model")], ROLES, judge=keep)
 
 
 def test_no_pass2_spans_leave_the_text_unchanged(on_shift):
     r = run("Jane Doe called.", on_shift)
-    assert pass2(r, [], ROLES) == ("[HCAL DOC] called.", ())
+    assert pass2(r, [], ROLES, judge=keep) == ("[HCAL DOC] called.", ())
 
 
 # --- box 3: tokens [role], [r1/r2], [role]'s, [person], [email] ------------------------------
@@ -144,7 +149,7 @@ def test_a_person_with_no_role_on_shift_is_person(on_shift):
 def test_pass2_writes_the_same_tokens(on_shift):
     r = run("Ola's plot, sent by ola at example dot org.", on_shift)   # no address for the regex
     spans = [model_span(r.text, "Ola"), model_span(r.text, "ola at example dot org", kind="email")]
-    text, _ = pass2(r, spans, ROLES)
+    text, _ = pass2(r, spans, ROLES, judge=keep)
     assert text == "[person]'s plot, sent by [email]."
 
 
@@ -235,7 +240,7 @@ def test_offsets_through_both_passes(directory):
     # Pass 2 decides both Marks are the person, and finds Kari.
     found = [Span(h.start, h.end, h.text, "name", "model", h.person_ids) for h in r.hints]
     found.append(model_span(r.text, "Kari"))
-    final, applied = pass2(r, found, ROLES)
+    final, applied = pass2(r, found, ROLES, judge=keep)
     assert final == ("[Tracker DOC] checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; "
                      "[person] said [DQM shifter/DCS shifter]'s fix works.\n[Tracker DOC]: ok, cc [DQM shifter].")
     assert len(applied) == 3
@@ -340,34 +345,34 @@ def test_a_span_over_a_token_is_cut_back_to_the_text_outside_it(directory):
     # Mark is not on shift; Pieter van der Berg is the shift leader.
     r, tokens = run_with_tokens("Mark Pieter van der Berg called.", variants([directory.get(PIETER)], NO_WORDS))
     assert r.text == "Mark [Shift leader] called."
-    text, applied = pass2(r, [model_span(r.text, "Mark [Shift leader]")], ROLES, tokens)
+    text, applied = pass2(r, [model_span(r.text, "Mark [Shift leader]")], ROLES, tokens, judge=keep)
     assert text == "[person] [Shift leader] called."
     assert [s.text for s in applied] == ["Mark"]
 
 
 def test_a_span_inside_a_token_is_dropped(on_shift):
     r, tokens = run_with_tokens("Jane Doe called.", on_shift)
-    text, applied = pass2(r, [model_span(r.text, "HCAL DOC")], ROLES, tokens)
+    text, applied = pass2(r, [model_span(r.text, "HCAL DOC")], ROLES, tokens, judge=keep)
     assert (text, applied) == ("[HCAL DOC] called.", ())
 
 
 def test_a_span_covering_a_token_keeps_both_sides(on_shift):
     r, tokens = run_with_tokens("Ola Jane Doe Nordmann called.", on_shift)
     assert r.text == "Ola [HCAL DOC] Nordmann called."
-    text, applied = pass2(r, [model_span(r.text, "Ola [HCAL DOC] Nordmann")], ROLES, tokens)
+    text, applied = pass2(r, [model_span(r.text, "Ola [HCAL DOC] Nordmann")], ROLES, tokens, judge=keep)
     assert text == "[person] [HCAL DOC] [person] called."
     assert [s.text for s in applied] == ["Ola", "Nordmann"]
 
 
 def test_a_span_with_only_punctuation_outside_the_token_is_dropped(on_shift):
     r, tokens = run_with_tokens("(Jane Doe) called.", on_shift)
-    text, applied = pass2(r, [model_span(r.text, "([HCAL DOC])")], ROLES, tokens)
+    text, applied = pass2(r, [model_span(r.text, "([HCAL DOC])")], ROLES, tokens, judge=keep)
     assert (text, applied) == ("([HCAL DOC]) called.", ())
 
 
 def test_a_span_clear_of_every_token_is_kept_as_found(on_shift):
     r, tokens = run_with_tokens("Jane Doe asked Mr. H. about it.", on_shift)
-    text, applied = pass2(r, [model_span(r.text, "Mr. H.")], ROLES, tokens)
+    text, applied = pass2(r, [model_span(r.text, "Mr. H.")], ROLES, tokens, judge=keep)
     assert text == "[HCAL DOC] asked [person] about it."
     assert [s.text for s in applied] == ["Mr. H."]
 
@@ -387,21 +392,21 @@ def mark_hint(directory):
 
 def test_a_span_over_a_hint_takes_its_person_and_role(mark_hint):
     r = mark_hint
-    text, applied = pass2(r, [model_span(r.text, "Mark")], ROLES)
+    text, applied = pass2(r, [model_span(r.text, "Mark")], ROLES, judge=keep)
     assert text == "The tracker tripped. [Tracker DOC] the run bad."
     assert applied[0].person_ids == (MARK,)
 
 
 def test_a_span_over_part_of_a_hint_covers_the_whole_hint(mark_hint):
     r = mark_hint
-    text, applied = pass2(r, [model_span(r.text, "Mar")], ROLES)
+    text, applied = pass2(r, [model_span(r.text, "Mar")], ROLES, judge=keep)
     assert text == "The tracker tripped. [Tracker DOC] the run bad."
     assert [s.text for s in applied] == ["Mark"]
 
 
-def test_a_hint_no_span_overlaps_is_left_alone(mark_hint):
+def test_a_hint_no_span_overlaps_is_left_when_the_referee_says_word(mark_hint):
     r = mark_hint
-    text, applied = pass2(r, [model_span(r.text, "tracker")], ROLES)
+    text, applied = pass2(r, [model_span(r.text, "tracker")], ROLES, judge=keep)
     assert text == "The [person] tripped. Mark the run bad."
     assert applied[0].person_ids == ()
 
@@ -411,6 +416,81 @@ def test_a_span_over_hints_of_two_people_gets_their_shared_roles():
     text = "Ask Mo Li today."
     hints = (Span(4, 6, "Mo", "name", "short", (MOHAMMAD,)), Span(7, 9, "Li", "name", "short", (LI_HUA,)))
     r = Pass1Result(text, (), hints)
-    out, applied = pass2(r, [model_span(text, "Mo Li")], ROLES)
+    out, applied = pass2(r, [model_span(text, "Mo Li")], ROLES, judge=keep)
     assert out == "Ask [DQM shifter] today."
     assert applied[0].person_ids == (LI_HUA, MOHAMMAD)
+
+
+# --- step 20, box 2: every hint no finder span confirms goes to the referee (Q56) ---
+
+class Judge:
+    """Answers ``verdict`` and keeps every hint it was asked about."""
+
+    def __init__(self, verdict):
+        self.verdict, self.asked = verdict, []
+
+    def __call__(self, hint):
+        self.asked.append(hint)
+        return self.verdict
+
+
+def test_a_hint_the_referee_calls_a_person_gets_the_role(mark_hint):
+    r, judge = mark_hint, Judge("person")
+    text, applied = pass2(r, [], ROLES, judge=judge)
+    assert text == "The tracker tripped. [Tracker DOC] the run bad."
+    assert [(s.text, s.person_ids) for s in applied] == [("Mark", (MARK,))]
+    assert judge.asked == list(r.hints)                       # the hint itself, with its candidate's id
+
+
+def test_a_hint_the_referee_calls_a_word_is_left(mark_hint):
+    r, judge = mark_hint, Judge("word")
+    text, applied = pass2(r, [], ROLES, judge=judge)
+    assert (text, applied) == (MARK_HINT, ())
+    assert judge.asked == list(r.hints)
+
+
+def test_a_hint_under_a_finder_span_is_never_sent_to_the_referee(mark_hint):
+    r, judge = mark_hint, Judge("word")
+    text, _ = pass2(r, [model_span(r.text, "Mar")], ROLES, judge=judge)
+    assert text == "The tracker tripped. [Tracker DOC] the run bad."   # resolved as before (Q37)
+    assert judge.asked == []
+
+
+def test_a_finder_span_elsewhere_does_not_confirm_the_hint(mark_hint):
+    r, judge = mark_hint, Judge("person")
+    text, applied = pass2(r, [model_span(r.text, "tracker")], ROLES, judge=judge)
+    assert text == "The [person] tripped. [Tracker DOC] the run bad."
+    assert [s.text for s in applied] == ["tracker", "Mark"]
+    assert [h.text for h in judge.asked] == ["Mark"]
+
+
+def test_a_finder_span_clipped_away_confirms_nothing():
+    from anonymizer.types import Pass1Result
+    text = "[HCAL DOC] and Mark agreed."
+    hint = Span(15, 19, "Mark", "name", "common-word", (MARK,))
+    r = Pass1Result(text, (), (hint,))
+    judge = Judge("word")
+    out, applied = pass2(r, [model_span(text, "HCAL DOC")], ROLES, [(0, 10)], judge=judge)
+    assert (out, applied) == (text, ())                       # the span lay inside a token (Q38)
+    assert judge.asked == [hint]
+
+
+def test_each_of_several_hints_is_asked_once():
+    from anonymizer.types import Pass1Result
+    text = "Mark: ok. Mark the run bad."
+    hints = (Span(0, 4, "Mark", "name", "common-word", (MARK,)), Span(10, 14, "Mark", "name", "common-word", (MARK,)))
+    verdicts = iter(["person", "word"])
+    asked = []
+
+    def judge(h):
+        asked.append(h)
+        return next(verdicts)
+
+    out, applied = pass2(Pass1Result(text, (), hints), [], ROLES, judge=judge)
+    assert out == "[Tracker DOC]: ok. Mark the run bad."
+    assert asked == list(hints)
+
+
+def test_the_referee_is_a_required_setting_of_pass2(mark_hint):
+    with pytest.raises(TypeError, match="judge"):
+        pass2(mark_hint, [], ROLES)

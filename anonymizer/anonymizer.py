@@ -3,11 +3,13 @@
 For each record: who was on shift (``on_shift_any(t_event, t_recorded)``, Q1), their variants,
 then for the text and every string value in ``fields``: the matcher, Pass 1's replacement, Pass 2
 on Pass 1's rewritten text, and Pass 2's replacement, its spans clipped to the text outside Pass 1's
-tokens (Q22, Q38). The author is removed, and its role
+tokens (Q22, Q38). Every hint no finder span confirms goes to the hint referee with its candidate
+person, and is replaced only if the referee says ``person`` (Q56). The author is removed, and its role
 taken from ``on_shift(t_recorded)`` only (Q1, Q21).
 
 Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[person]``,
-``[email]`` and ``[phone]`` tokens (Q46), and ``found_by_model`` the tokens Pass 2 wrote. A Pass 2 failure raises
+``[email]`` and ``[phone]`` tokens (Q46), ``found_by_model`` the tokens Pass 2 wrote (finder and
+referee), and ``unresolved_hints`` the hints left in the text (the referee said ``word``). A Pass 2 failure raises
 ``Pass2Unavailable`` and nothing is returned: the record is held back (Q16).
 """
 from __future__ import annotations
@@ -105,6 +107,12 @@ class Pass1Anonymizer:
             self._cache.popitem(last=False)
         return vs
 
+    def _candidate(self, hint: Span) -> str:
+        """The person a hint may be, as the referee is told: given and family name, several
+        people joined with " or " (a shared name)."""
+        names = [f"{p.givenname} {p.familyname}" for p in map(self.people.get, hint.person_ids)]
+        return " or ".join(names) or "a person on shift"
+
     def _rewrite(self, text: str, vs: tuple[Variant, ...], roles: Roles,
                  counts: _Counts) -> tuple[str, tuple[tuple[int, int], ...]]:
         """``text`` through both passes, and the stretches of it either pass replaced."""
@@ -113,7 +121,8 @@ class Pass1Anonymizer:
         r1 = pass1(text, match(text, vs, self.words, self.phones), roles)
         found = run_pass2(self.model, r1)
         edits = pass1_edits(text, r1.replaced, roles)
-        final, applied = pass2(r1, found, roles, token_stretches(edits))
+        final, applied = pass2(r1, found, roles, token_stretches(edits),
+                               judge=lambda h: self.referee.judge(r1.text, h, self._candidate(h)))
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)
