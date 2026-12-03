@@ -467,6 +467,44 @@ def test_an_exact_common_word_is_never_matched_fuzzily_for_someone_else():
     assert spans(m.hints) == [("Turner", "common-word", (41,)), ("turner", "ambiguous-word", (41,))]
 
 
+# --- step 24, box 4: a hint joins the replaced span of the same person next to it -------------
+
+MARK_IN = frozenset({"mark"})
+
+
+@pytest.fixture(scope="module")
+def mark_ellis(directory):
+    return variants([directory.get(MARK)], MARK_IN)
+
+
+@pytest.mark.parametrize("text, joined, reason", [
+    ("Mark Elils confirmed.", "Mark Elils", "fuzzy"),        # a sentence-start hint + a fuzzy hit
+    ("Shift leader: Mark Elils", "Mark Elils", "fuzzy"),     # after a colon
+    ("the HV was ok, mark  Elils said", "mark  Elils", "fuzzy"),  # lower-case hint, two spaces
+])
+def test_a_hint_next_to_a_replaced_span_of_the_same_person_is_replaced_with_it(mark_ellis, text, joined, reason):
+    m = match(text, mark_ellis, MARK_IN)
+    assert spans(m.replaced) == [(joined, reason, (MARK,))]
+    assert m.hints == ()
+
+
+@pytest.mark.parametrize("text, hinted", [
+    ("Elils. Mark checked.", ["Mark"]),        # punctuation between: not joined
+    ("Mark, Elils checked.", ["Mark"]),
+])
+def test_a_hint_is_joined_only_across_white_space(mark_ellis, text, hinted):
+    m = match(text, mark_ellis, MARK_IN)
+    assert [s.text for s in m.replaced] == ["Elils"]
+    assert [s.text for s in m.hints] == hinted
+
+
+def test_a_hint_next_to_someone_else_is_not_joined(directory):
+    vs = variants([directory.get(MARK), directory.get(JANE)], MARK_IN)
+    m = match("Mark Jane Doe called.", vs, MARK_IN)
+    assert spans(m.replaced) == [("Jane Doe", "exact", (JANE,))]
+    assert spans(m.hints) == [("Mark", "common-word", (MARK,))]
+
+
 # --- adjacent hits of one person merge into one span (step 6's known limitation) ------------
 
 @pytest.mark.parametrize("text, merged, reason", [
