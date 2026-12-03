@@ -2,7 +2,7 @@
 
 The model reads Pass 1's rewritten text (Q22), never the raw record, and returns the people it
 sees **as written**, as a JSON list constrained by ``FINDER_GRAMMAR``. The code then finds each
-name, whole word and case as written, in the text it sent (``locate_names``): the model never
+name, whole word (as written, then ignoring case: Q63), in the text it sent (``locate_names``): the model never
 gives offsets, so it cannot point at the wrong place. A name the text does not hold is dropped
 and counted, never replaced: there is nothing to replace, and nothing of it can leak.
 
@@ -40,14 +40,16 @@ class FinderError(RuntimeError):
     """The span finder failed or broke its contract. The message never holds the record's text."""
 
 
-def _occurrences(text: str, name: str) -> list[tuple[int, int]]:
-    pattern = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)")
+def _occurrences(text: str, name: str, ignore_case: bool = False) -> list[tuple[int, int]]:
+    pattern = re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)", re.IGNORECASE if ignore_case else 0)
     return [(m.start(), m.end()) for m in pattern.finditer(text)]
 
 
 def locate_names(text: str, names: Iterable[str]) -> tuple[list[Span], list[str]]:
     """``(spans, missing)``: every whole-word occurrence in ``text`` of each name, as written, and
-    the names ``text`` does not hold. A span inside a longer one is dropped; spans are in text order."""
+    the names ``text`` does not hold. A name not found as written gets a second look that ignores
+    case, still whole word (Q63): the model may write ``marta`` as ``Marta``. A span inside a
+    longer one is dropped; spans are in text order."""
     found: list[tuple[int, int]] = []
     missing: list[str] = []
     seen: set[str] = set()
@@ -55,7 +57,7 @@ def locate_names(text: str, names: Iterable[str]) -> tuple[list[Span], list[str]
         if not name.strip() or name in seen:
             continue
         seen.add(name)
-        at = _occurrences(text, name)
+        at = _occurrences(text, name) or _occurrences(text, name, ignore_case=True)
         if not at:
             missing.append(name)
         found.extend(at)

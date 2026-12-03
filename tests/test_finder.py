@@ -36,8 +36,8 @@ def test_a_name_inside_a_longer_word_is_not_found():
 
 def test_a_name_the_text_does_not_hold_is_dropped_and_reported():
     spans, missing = locate_names("asked lyu about the scan", ["lyu", "Jane Doe", "Lyu"])
-    assert texts(spans) == [("lyu", 6)]
-    assert missing == ["Jane Doe", "Lyu"]          # matched as written: case counts
+    assert texts(spans) == [("lyu", 6)]            # "Lyu" is found again on the second look (Q63)
+    assert missing == ["Jane Doe"]
 
 
 def test_a_name_inside_a_longer_returned_name_is_one_span():

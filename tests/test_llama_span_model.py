@@ -138,3 +138,26 @@ def test_broken_output_holds_the_record_back(llama, answer):
 def test_a_dead_server_holds_the_record_back():
     with pytest.raises(Pass2Unavailable):
         run_pass2(LlamaSpanModel("http://127.0.0.1:9", timeout=0.3, check=False), Pass1Result(TEXT, (), ()))
+
+
+# --- box 4: a case-insensitive second look (Q63) -------------------------------------------
+
+def test_a_name_in_another_case_is_found_on_a_second_look():
+    spans, missing = locate_names("told marta about the noisy channel", ["Marta"])
+    assert texts(spans) == [("marta", 5)] and missing == []
+
+
+def test_the_second_look_is_only_for_names_not_found_as_written():
+    spans, _ = locate_names("Mo said mo is fine", ["Mo"])
+    assert texts(spans) == [("Mo", 0)]
+
+
+def test_the_second_look_is_still_whole_word():
+    spans, missing = locate_names("the monitor is fine", ["MO"])
+    assert spans == [] and missing == ["MO"]
+
+
+def test_the_model_finds_a_recased_name(llama):
+    server = llama(answer='["Ingrid"]')
+    spans = LlamaSpanModel(server.url, check=False).find("waiting for ingrid to reply", [])
+    assert texts(spans) == [("ingrid", 12)]
