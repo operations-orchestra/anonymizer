@@ -10,6 +10,9 @@ one hint, and raises on any failure, so the record can be held back (Q16).
 - ``LlamaReferee``: one narrow question per hint to a local ``llama-server`` (option A, L2),
   temperature 0, a fixed seed, and a grammar that allows only ``person`` or ``word``.
 - ``FixedReferee``: a fixed policy, always ``person`` (replace every hint) or always ``word``.
+
+The anonymizer asks a referee through ``run_referee``, which turns any failure or any answer
+other than ``person`` or ``word`` into ``Pass2Unavailable``: the record is held back (Q16).
 """
 from __future__ import annotations
 
@@ -18,7 +21,7 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Iterable, Literal, Optional, Protocol, runtime_checkable
 
-from .model import ModelLoadError, check_endpoint
+from .model import ModelLoadError, Pass2Unavailable, check_endpoint
 from .types import Span
 
 Verdict = Literal["person", "word"]
@@ -126,3 +129,16 @@ class LlamaReferee:
         if answer not in VERDICTS:
             raise RefereeError(f"hint referee at {self.url} answered outside person/word")
         return answer  # type: ignore[return-value]
+
+
+def run_referee(referee: HintReferee, text: str, hint: Span, candidate: str) -> Verdict:
+    """``referee``'s verdict on ``hint``; raise ``Pass2Unavailable`` on any failure, or on an
+    answer that is not exactly ``person`` or ``word``. The message never holds the text."""
+    try:
+        verdict = referee.judge(text, hint, candidate)
+    except Exception as e:
+        raise Pass2Unavailable(f"hint referee failed ({type(e).__name__}); record held back") from e
+    if not isinstance(verdict, str) or verdict not in VERDICTS:
+        raise Pass2Unavailable(f"hint referee answered {type(verdict).__name__}, not person or word; "
+                               "record held back")
+    return verdict  # type: ignore[return-value]

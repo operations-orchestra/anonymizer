@@ -29,7 +29,7 @@ from anonymizer.audit import Traced
 from anonymizer.matcher import match, role_token
 from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.people import PeopleDirectory
-from anonymizer.referee import HintReferee
+from anonymizer.referee import HintReferee, run_referee
 from anonymizer.phones import DEFAULT_COUNTRIES, phone_pattern
 from anonymizer.replace import pass1, pass1_edits, pass2, rewrite_fields, strip_author, to_original, token_stretches
 from anonymizer.shiftlist import ShiftList
@@ -122,7 +122,7 @@ class Pass1Anonymizer:
         found = run_pass2(self.model, r1)
         edits = pass1_edits(text, r1.replaced, roles)
         final, applied = pass2(r1, found, roles, token_stretches(edits),
-                               judge=lambda h: self.referee.judge(r1.text, h, self._candidate(h)))
+                               judge=lambda h: run_referee(self.referee, r1.text, h, self._candidate(h)))
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)

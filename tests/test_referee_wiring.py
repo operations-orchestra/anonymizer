@@ -99,3 +99,49 @@ def test_the_referee_is_asked_about_hints_in_fields_too(directory, shifts):
     a = Pass1Anonymizer(directory, shifts, StubModel(), referee).anonymize(record("ok", fields={"note": "Mark: ok"}))
     assert a.record.fields == {"note": "[Shift leader]: ok"}
     assert referee.asked == [("Mark: ok", "Mark", "Mark Ellis")]
+
+
+# --- box 3: a referee failure, or a broken answer, holds the record back (Q16) -------------
+
+from anonymizer.model import Pass2Unavailable                     # noqa: E402
+from anonymizer.referee import RefereeError                       # noqa: E402
+
+
+class FailingReferee:
+    def __init__(self, error):
+        self.error = error
+
+    def judge(self, text, hint, candidate):
+        raise self.error
+
+
+@pytest.mark.parametrize("error", [RefereeError("server down"), TimeoutError("slow"),
+                                   ValueError(f"cannot parse {MARK_HINT}")])
+def test_a_failing_referee_holds_the_record_back(directory, shifts, error):
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), FailingReferee(error))
+    with pytest.raises(Pass2Unavailable) as e:
+        anon.anonymize(record(MARK_HINT))
+    assert "Mark" not in str(e.value) and "tracker" not in str(e.value)   # names the failure only
+
+
+@pytest.mark.parametrize("answer", ["maybe", "Person", "", None, 1, True])
+def test_a_broken_answer_holds_the_record_back(directory, shifts, answer):
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), SpyReferee(answer))
+    with pytest.raises(Pass2Unavailable) as e:
+        anon.anonymize(record(MARK_HINT))
+    assert "Mark" not in str(e.value)
+
+
+def test_a_record_with_no_hints_never_asks_the_referee(directory, shifts):
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), FailingReferee(RefereeError("down")))
+    assert anon.anonymize(record("Mohammad paged.")).record.text == "[DQM shifter] paged."
+
+
+def test_the_audit_leaves_out_records_the_referee_held_back(directory, shifts, tmp_path):
+    import json
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), FailingReferee(RefereeError("down")))
+    recs = [record("Mohammad paged."), record(MARK_HINT)]
+    recs[1] = RawRecord(**{**recs[1].__dict__, "native_id": "2"})
+    path = anon.audit(recs, tmp_path / "audit")
+    entries = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [e["native_id"] for e in entries] == ["1"]
