@@ -22,6 +22,20 @@ def test_spacy_and_the_small_english_pipeline_are_installed():
     assert importlib.util.find_spec("en_core_web_sm") is not None
 
 
+# --- step 21, box 2: en_core_web_trf and a CPU torch are in the environment and the image (Q53) ---
+
+def test_the_transformer_pipeline_and_a_cpu_torch_are_installed():
+    assert importlib.util.find_spec("en_core_web_trf") is not None
+    import torch
+    assert not torch.cuda.is_available()
+
+
+def test_the_transformer_pipeline_loads_and_finds_a_name():
+    trf = SpacyModel("en_core_web_trf")
+    text = "The shifter called Bartholomew Quince about the trip."
+    assert [s.text for s in trf.find(text, ())] == ["Bartholomew Quince"]
+
+
 # --- box 2: SpacyModel(model="en_core_web_sm"), a SpanModel, loaded once when built (Q40, Q41) ---
 
 @pytest.fixture(scope="module")
