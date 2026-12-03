@@ -251,8 +251,8 @@ crew:
 - <span class="ok">Done</span> **Phone numbers (Pass 1, by pattern)**: `Call Jane Doe on +41 22 767 1234 or 022 767 12 34.` → `Call [DQM shifter/DCS shifter] on [phone] or [phone].`
 - <span class="ok">Done</span> **LLM hint referee (steps 19–20).** Qwen3-8B decides hints, also `HB` (L4, L6); wired into Pass 2 with timeout, retry and start-up health check
 - <span class="ok">Done</span> **`trf` setup (step 21).** `en_core_web_trf` is the default finder; spans with a digit or a detector name are dropped
-- <span class="ok">Done</span> **LLM span-finder probe (step 22).** Qwen3-8B 39/45 people, `trf` 40/45; they miss different people; 0.17 s per record on GPU, 0.36 s on CPU
-- **To do:** `LlamaSpanModel` and the `qwen` setup (23); Pass 1's *Mark 1* and unlisted *victor* (24); audit of `fields` (26); toy benchmark `qwen` against `trf` (27). Still open: verbs taken for names (*Mark the run bad*), `Al` and `Turner` judged words, obfuscated e-mails, logins with a digit (`jdoe2`)
+- <span class="ok">Done</span> **LLM span-finder probe (step 22).** Qwen3-8B 39/45 people, `trf` 40/45; they miss different people; 0.17 s per record on GPU, 0.36 s on CPU. On the examples: `trf` 61/64, Qwen3-8B 57/64, both finders 58/64
+- **To do:** `LlamaSpanModel` with a case-insensitive second look, the `qwen` setup and a combined finder (23); Pass 1's *Mark 1* and unlisted *victor* (24); audit of `fields` (26); toy benchmark `qwen` against `trf` (27). Still open: Qwen3-8B reads verbs as names (*Mark the run bad*) and leaks `Jane Doe paged nobody.`; typos over the limit
 
 ---
 
@@ -279,7 +279,7 @@ The author field is removed; its role is kept as `author_role`.
 
 ## Examples 1/10 · Whole pipeline
 
-<p class="ctx">Fixtures, 1 March 2040: morning Jane Doe = DQM shifter/DCS shifter, Li Hua Yu = HCAL DOC · evening Mohammad Haddad = DQM shifter, Mark Ellis = Shift leader · overnight nobody on shift, Ingrid Solberg = HCAL on-call · P1 = Pass 1 alone, P2 = after spaCy Pass 2 (`en_core_web_sm`, no referee: the step 17 pipeline), LLM = spaCy `sm` for undeclared names + Qwen3-8B deciding every hint (step 19) · both columns are a snapshot from before steps 20–22, see the score slide</p>
+<p class="ctx">Fixtures, 1 March 2040: morning Jane Doe = DQM shifter/DCS shifter, Li Hua Yu = HCAL DOC · evening Mohammad Haddad = DQM shifter, Mark Ellis = Shift leader · overnight nobody on shift, Ingrid Solberg = HCAL on-call · P1 = Pass 1 alone, P2 = Pass 2 with the `trf` setup (`en_core_web_trf` finds names, spaCy tags referee the hints), LLM = Qwen3-8B finds names and referees the hints (the planned `qwen` setup, with the step 22 finder) · re-scored 3 December 2026</p>
 
 | P1 | P2 | LLM | Input | Output | What it shows |
 |:-:|:-:|:-:|---|---|---|
@@ -287,8 +287,8 @@ The author field is removed; its role is kept as `author_role`.
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *morning* · field `"Li Hua Yu checked"`, nested `{"by": "jdoe"}`, `run: 7` | `"[HCAL DOC] checked"`, `{"by": "[DQM shifter/DCS shifter]"}`, `7` | Nested fields and logins rewritten; numbers kept |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *event morning, recorded evening* · `Jane Doe handed over to Mohammad.` | `[DQM shifter/DCS shifter] handed over to [DQM shifter].` | Text checks both times; author only the recording time |
 | <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *overnight* · `Jane Doe, jdoe@example.org` | `[person], [email]` | Jane is off shift: Pass 1 leaves her name, Pass 2 removes it (no role) |
-| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *morning* · `Jane Doe and Smith checked HBP02.` | `[DQM shifter/DCS shifter] and Smith checked HBP02.` | spaCy `sm` misses a lone family name. Step 22 probe: `trf` and Qwen3-8B as finder both find `Smith` here |
-| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *morning* · `ok`, field `{"by": "Smith"}` | field unchanged: `Smith` | Pass 2 runs on every field string, but `sm` misses a lone Smith. Step 22 probe: `trf` and Qwen3-8B both find a bare `Smith` (Qwen misses a bare `Doe`) |
+| <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *morning* · `Jane Doe and Smith checked HBP02.` | `[DQM shifter/DCS shifter] and [person] checked HBP02.` | Both finders find a lone family name (`sm` did not) |
+| <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *morning* · `ok`, field `{"by": "Smith"}` | field `{"by": "[person]"}` | Pass 2 runs on every field string and finds a lone Smith |
 
 ---
 
@@ -301,11 +301,11 @@ The author field is removed; its role is kept as `author_role`.
 | P1 | P2 | LLM | Input | Output | What it shows |
 |:-:|:-:|:-:|---|---|---|
 | <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *morning, broken Pass 2* · `Jane Doe paged.` | no output: raises `Pass2Unavailable` | A failed Pass 2 holds the record back |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | *evening* · `The tracker tripped. Mark the run bad.` | `The tracker tripped. [Shift leader] the run bad.` · LLM: the same, it reads Mark as the person | Pass 1 leaves a hint; spaCy calls it a person, so it takes Mark's role. Likely the verb: over-redacted |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | *evening* · `The tracker tripped. Mark the run bad.` | P2: unchanged · LLM: `The tracker tripped. [Shift leader] the run bad.` | Pass 1 leaves a hint. The tag referee sees a verb and keeps it; Qwen3-8B reads Mark as the person: over-redacted |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *overnight* · `Paged Ingrid Solberg (isolberg).` | `Paged [HCAL on-call] ([HCAL on-call]).` | On-call experts: name and login → on-call role |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *evening* · `Called Mark about the tracker. Mohammad's plots look fine.` | `Called [Shift leader] about the tracker. [DQM shifter]'s plots look fine.` | Possessive kept |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *2 March* · `Pieter van der Berg took over from Li Hua Yu.` | `[DQM shifter] took over from [Run coordinator].` | Particles in names; roles change by day |
-| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | *overnight* · `Jane Doe paged nobody.` | `[person] paged nobody.` | Jane is off shift: Pass 2 removes the name |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | *overnight* · `Jane Doe paged nobody.` | `[person] paged nobody.` · LLM: unchanged, <span class="bad">Qwen3-8B finds no one: the name leaks</span> | Jane is off shift: `trf` removes the name, Qwen3-8B misses it |
 
 ---
 
@@ -318,8 +318,8 @@ The author field is removed; its role is kept as `author_role`.
 | P1 | P2 | LLM | Input | Output | What it shows |
 |:-:|:-:|:-:|---|---|---|
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Called Jane Doe and Li Hua Yu about HBP02.` | `Called [HCAL DOC] and [DQM shifter] about HBP02.` | Full names → roles |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Jane Doe paged. Mark the run bad, said Mohammad.` (Jane, Mark on shift) | `[HCAL DOC] paged. [Tracker DOC] the run bad, said [person].` · LLM: the same, it reads Mark as the person | Pass 2 finds Mohammad (off shift) and confirms the Mark hint, though Mark is likely the verb |
-| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Straße ﬁx: Mo, then Li Hua Yu, then Pieter van der Berg; next, Jane.` | `Straße ﬁx: [DQM shifter/DCS shifter], then [DQM shifter], then [Shift leader]; next, [HCAL DOC].` | Offsets survive ß, ligatures, tokens of different lengths |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | `Jane Doe paged. Mark the run bad, said Mohammad.` (Jane, Mark on shift) | `[HCAL DOC] paged. Mark the run bad, said [person].` · LLM: `[Tracker DOC] the run bad`, Mark read as the person | Pass 2 finds Mohammad (off shift); the tag referee keeps the verb, Qwen3-8B does not |
+| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | `Straße ﬁx: Mo, then Li Hua Yu, then Pieter van der Berg; next, Jane.` | `Straße ﬁx: [DQM shifter/DCS shifter], then [DQM shifter], then [Shift leader]; next, [HCAL DOC].` · LLM: `[person] ﬁx: …`, <span class="bad">Straße read as a name</span> | Offsets survive ß, ligatures, tokens of different lengths |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `HB occupancy fine.` | unchanged | Nothing to replace |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Asked Jane Doe.` / `Asked Mohammad.` | `Asked [HCAL DOC].` / `Asked [DQM shifter/DCS shifter].` | One role; several roles joined |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Asked Jane Doe.` (Jane not on shift) | `Asked [person].` | Known person, no role now |
@@ -346,17 +346,17 @@ The author field is removed; its role is kept as `author_role`.
 
 <!-- _class: cases -->
 
-## Examples 5/10 · Pass 2 with spaCy
+## Examples 5/10 · Pass 2 finds names
 
-<p class="ctx">Fixed roles as before · Pass 2 is the real spaCy model, reading Pass 1's rewritten text</p>
+<p class="ctx">Fixed roles as before · Pass 2 is the real `trf` setup (P2) or Qwen3-8B (LLM), reading Pass 1's rewritten text</p>
 
 | P1 | P2 | LLM | Input | Output | What it shows |
 |:-:|:-:|:-:|---|---|---|
 | <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Jane Doe met Ola Nordmann and Kari at P5.` | `[HCAL DOC] met [person] and [person] at P5.` | People not on shift → `[person]` |
-| <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Asked Mr. H. about it.` | `Asked Mr. [person] about it.` | spaCy finds the initial, not the title; it cannot link it to Mohammad, so no role |
+| <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Asked Mr. H. about it.` | `Asked Mr. [person] about it.` · LLM: `Asked [person] about it.` | The finders find the initial (Qwen3-8B with the title); neither can link it to Mohammad, so no role |
 | <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Ola Nordmann called.` | `[person] called.` | A full name is one span |
-| <span class="no">—</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Ola's plot, sent by ola at example dot org.` | unchanged | spaCy finds neither the name nor the obfuscated e-mail |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `Mark checked. Jane’s plot (jdoe@example.org) shows Ellis' HV; Kari said Mohamed's fix works.\nMark: ok, cc Li Hua Yu.` | `Mark checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; [person] said [DQM shifter/DCS shifter]'s fix works.\nMark: ok, cc [DQM shifter].`<br>LLM: `[Tracker DOC] checked. … [Tracker DOC]: ok, cc [DQM shifter].` <span class="ok">both Marks resolved</span> | Pass 2 adds Kari → `[person]` but leaves both Mark hints |
+| <span class="no">—</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Ola's plot, sent by ola at example dot org.` | `[person]'s plot, sent by [person] at example dot org.` | Both finders find the name, and the lower-case `ola` of the obfuscated e-mail |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Mark checked. Jane’s plot (jdoe@example.org) shows Ellis' HV; Kari said Mohamed's fix works.\nMark: ok, cc Li Hua Yu.` | `[Tracker DOC] checked. [HCAL DOC]’s plot ([email]) shows [Tracker DOC]'s HV; [person] said [DQM shifter/DCS shifter]'s fix works.\n[Tracker DOC]: ok, cc [DQM shifter].` | Pass 2 finds Kari, and both referees take both Marks as the person |
 
 ---
 
@@ -364,14 +364,14 @@ The author field is removed; its role is kept as `author_role`.
 
 ## Examples 6/10 · Finding names (matcher)
 
-<p class="ctx">Everyone in the synthetic directory on shift · <span class="ok">replaced</span> · <span class="hint">hint</span> for Pass 2 · <span class="no">ignored</span> · Pass 2 changes nothing on this slide</p>
+<p class="ctx">Everyone in the synthetic directory on shift · <span class="ok">replaced</span> · <span class="hint">hint</span> for Pass 2 · <span class="no">ignored</span> · Pass 2 changes only row 4</p>
 
 | P1 | P2 | LLM | Input | Result | What it shows |
 |:-:|:-:|:-:|---|---|---|
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Li Hua Yu called; later Yu Li Hua again.` | <span class="ok">replaced</span> both | Both name orders |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Helen Yu and Doe, Jane checked HBP02.` | <span class="ok">replaced</span> both | Nickname + family name; "Family, Given" |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `JANE  DOE, li-hua yu and Piéter van der Berg` | <span class="ok">replaced</span> all three | Case, hyphens, accents, spaces fold away |
-| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Haddadian wrote to Jane Doessel.` | <span class="ok">replaced</span> `Jane` · <span class="no">ignored</span> the rest | Whole words only |
+| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Haddadian wrote to Jane Doessel.` | <span class="ok">replaced</span> `Jane` · <span class="no">ignored</span> the rest · Pass 2: `Haddadian` and `Doessel` → `[person]` | Whole words only |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `余丽华 called.` / `今天余丽华值班。` | <span class="ok">replaced</span> `余丽华` | Alias in another script, no spaces needed |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `ssh by mhaddad at 03:00` | <span class="ok">replaced</span> `mhaddad` | Logins, exact |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Yu and Mo swapped; JD left.` | <span class="ok">replaced</span> all three | Short names with the directory's capitals |
@@ -386,9 +386,9 @@ The author field is removed; its role is kept as `author_role`.
 
 | P1 | P2 | LLM | Input | Result | What it shows |
 |:-:|:-:|:-:|---|---|---|
-| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `yu, MO and jd` · `Yuval… Mobile… JDK` | <span class="no">ignored</span> | Short names: wrong case or inside a word |
+| <span class="ok">✓</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `yu, MO and jd` · `Yuval… Mobile… JDK` | <span class="no">ignored</span> by Pass 1 · P2 → `[person]` for `jd` and `Yuval` · LLM → `[person]` for `yu`, `MO`, `jd`, `Yuval`, `JDK` | Short names: wrong case or inside a word. Pass 2 over-redacts (though `Yuval` may well be a person) |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Hadad` · `Hdadad` · `Pieterr` · `Elis` · `Mohamed` · `Mohhammadd` | <span class="ok">replaced</span> (fuzzy) | Typos: ≤ 1 edit (5–7 letters), ≤ 2 (8+) |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Hadxyd` · `Mxhxmmxd` · `Marc` · `Ji` · `lhyu` | <span class="no">ignored</span>; Pass 2 → `[person]` for `Mxhxmmxd` and `Marc` only | Over the limit, too short, or a login: spaCy catches 2 of 5, without a role |
+| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Hadxyd` · `Mxhxmmxd` · `Marc` · `Ji` · `lhyu` | <span class="no">ignored</span>; P2 → `[person]` for all but `Mxhxmmxd`, LLM for `Marc`, `Ji`, `lhyu` | Over the limit, too short, or a login: `trf` catches 4 of 5, Qwen3-8B 3, without a role |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Mohammad, Muhammad, Muhamad, Mohammed and Mo…` | <span class="ok">replaced</span> all five | Spellings from the overlay are exact |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Muhammad Haddad` · `Mohamed Haddad` · `Muhammad  Hadad` | <span class="ok">replaced</span> as one span | Adjacent hits of one person merge |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Mohammad, Haddad` · `Mohammad Pieter` · `Mohammad mhaddad` | <span class="ok">replaced</span> as two spans | Punctuation, two people, a login: no merge |
@@ -405,12 +405,12 @@ The author field is removed; its role is kept as `author_role`.
 | P1 | P2 | LLM | Input | Result | What it shows |
 |:-:|:-:|:-:|---|---|---|
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Asked Will to reset the crate.` | <span class="ok">replaced</span> | Capitalised mid-sentence: a name |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `Will reset the crate.` · after `.` `?` `:` · at a line start · after a bullet or a quote | <span class="hint">hint</span>, left by Pass 2 in all seven<br>LLM → `[Shift leader] reset the crate.`, <span class="ok">all seven</span> | Sentence start: spaCy does not see a person |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `ASKED WILL TO RESET IT` | <span class="hint">hint</span>, left by Pass 2<br>LLM → `ASKED [Shift leader] TO RESET IT` | All caps: could be the word |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Will reset the crate.` · after `.` `?` `:` · at a line start · after a bullet or a quote | <span class="hint">hint</span> → `[Shift leader] reset the crate.`, <span class="ok">all seven</span>, by both referees | Sentence start: Pass 1 leaves a hint, the referee decides |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `ASKED WILL TO RESET IT` | <span class="hint">hint</span> → `ASKED [Shift leader] TO RESET IT`, by both referees | All caps: could be the word |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `The crate will trip again.` | <span class="no">ignored</span> | Lower case mid-sentence: the word |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `The fan tripped. Will Turner reset it.` | <span class="ok">replaced</span> `Will Turner` | A full name is never a hint |
-| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | `Called Al about it.` / `Al called.` | <span class="ok">replaced</span> / <span class="hint">hint</span> → `[Shift leader] called.`<br>LLM: `Al` judged a word, <span class="bad">the person leaks</span> | Pass 2 confirms the hint: Al gets his role |
-| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Peter checked the cooling.` | <span class="hint">hint</span> → `[Shift leader] checked the cooling.` · LLM confirms it too | Pass 2 confirms a fuzzy hit on a common word |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Called Al about it.` / `Al called.` | <span class="ok">replaced</span> / <span class="hint">hint</span> → `[Shift leader] called.`, by both referees | The referee confirms the hint: Al gets his role |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Peter checked the cooling.` | <span class="hint">hint</span> → `[Shift leader] checked the cooling.`, by both referees | Pass 2 confirms a fuzzy hit on a common word |
 
 ---
 
@@ -423,9 +423,9 @@ The author field is removed; its role is kept as `author_role`.
 | P1 | P2 | LLM | Input | Result | What it shows |
 |:-:|:-:|:-:|---|---|---|
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `HB turned off the HO; HF is fine.` | <span class="no">ignored</span> | Initials are never generated |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `HB turned off the HO. Asked HB again.` (HB a listed nickname) | <span class="hint">hint</span> × 2, left by Pass 2<br>LLM → `[Shift leader] turned off the HO. Asked [Shift leader] again.` | A nickname that is jargon: spaCy does not resolve it |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `HB turned off the HO. Asked HB again.` (HB a listed nickname) | <span class="hint">hint</span> × 2 → `[Shift leader] turned off the HO. Asked [Shift leader] again.`, by both referees | A nickname that is jargon reaches the referee (L6) |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Remember to mark the run bad.` (Mark Ellis on shift) | <span class="no">ignored</span> | The verb |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Turner checked it. The turner was off.` | <span class="hint">hint</span> `Turner`, left by Pass 2 · <span class="no">ignored</span> `turner` · LLM judges `Turner` a word: still left | A common word is never fuzzy for someone else |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Turner checked it. The turner was off.` | <span class="hint">hint</span> `Turner` → `[Shift leader]`, by both referees · <span class="no">ignored</span> `turner` | A common word is never fuzzy for someone else |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `cc jdoe@example.org.` · `JDoe@Example.ORG` | <span class="ok">replaced</span>, owner Jane | Known address, folded |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `hcal-ops.list+night@lists.example.net` · `j.smith@sub.example.com` | <span class="ok">replaced</span>, no owner | Any e-mail pattern |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Anna Kovacs Lind left.` / `Anna Kovacs Lindgren left.` | `Anna Kovacs` + `Lind` / `Anna` + `Kovacs Lindgren` | Overlaps: longest wins, then leftmost |
@@ -451,39 +451,38 @@ The author field is removed; its role is kept as `author_role`.
 
 <!-- _class: score -->
 
-## Score on the examples: Pass 1, then Pass 2 with spaCy, then Pass 2 with the LLM
+## Score on the examples: Pass 1, then Pass 2 with `trf`, with Qwen3-8B, with both finders
 
-| Slide | P1 <span class="ok">✓</span> | P1 <span class="bad">✗</span> | P1 <span class="no">—</span> | P2 spaCy <span class="ok">✓</span> | P2 spaCy <span class="bad">✗</span> | P2 LLM <span class="ok">✓</span> | P2 LLM <span class="bad">✗</span> |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| 1 · Whole pipeline | 3 | 1 | 2 | 4 | 2 | 4 | 2 |
-| 2 · Whole pipeline | 3 | 2 | 1 | 5 | 1 | 5 | 1 |
-| 3 · Writing the tokens | 5 | 1 | 0 | 5 | 1 | 5 | 1 |
-| 4 · Writing the tokens | 6 | 1 | 0 | 6 | 1 | 6 | 1 |
-| 5 · Pass 2 with spaCy | 0 | 1 | 4 | 3 | 2 | 4 | 1 |
-| 6 · Finding names (matcher) | 7 | 0 | 0 | 7 | 0 | 7 | 0 |
-| 7 · Finding names (matcher) | 6 | 1 | 0 | 6 | 1 | 6 | 1 |
-| 8 · Names that are also words | 3 | 4 | 0 | 5 | 2 | 6 | 1 |
-| 9 · Jargon, e-mails, overlaps | 5 | 2 | 0 | 5 | 2 | 6 | 1 |
-| 10 · Shared names | 6 | 0 | 0 | 6 | 0 | 6 | 0 |
-| **Total** | **44** | **13** | **7** | **52** | **12** | **55** | **9** |
+| Slide | P1 <span class="ok">✓</span> | P1 <span class="bad">✗</span> | P1 <span class="no">—</span> | `trf` <span class="ok">✓</span> | `trf` <span class="bad">✗</span> | Qwen <span class="ok">✓</span> | Qwen <span class="bad">✗</span> | both <span class="ok">✓</span> | both <span class="bad">✗</span> |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| 1 · Whole pipeline | 3 | 1 | 2 | 6 | 0 | 6 | 0 | 6 | 0 |
+| 2 · Whole pipeline | 3 | 2 | 1 | 6 | 0 | 4 | 2 | 5 | 1 |
+| 3 · Writing the tokens | 5 | 1 | 0 | 6 | 0 | 4 | 2 | 4 | 2 |
+| 4 · Writing the tokens | 6 | 1 | 0 | 6 | 1 | 6 | 1 | 6 | 1 |
+| 5 · Pass 2 | 0 | 1 | 4 | 5 | 0 | 5 | 0 | 5 | 0 |
+| 6 · Finding names (matcher) | 7 | 0 | 0 | 7 | 0 | 7 | 0 | 7 | 0 |
+| 7 · Finding names (matcher) | 6 | 1 | 0 | 5 | 2 | 5 | 2 | 5 | 2 |
+| 8 · Names that are also words | 3 | 4 | 0 | 7 | 0 | 7 | 0 | 7 | 0 |
+| 9 · Jargon, e-mails, overlaps | 5 | 2 | 0 | 7 | 0 | 7 | 0 | 7 | 0 |
+| 10 · Shared names | 6 | 0 | 0 | 6 | 0 | 6 | 0 | 6 | 0 |
+| **Total** | **44** | **13** | **7** | **61** | **3** | **57** | **7** | **58** | **6** |
 
-**Pass 1 alone is right on 44 of the 57 rows it is responsible for (77%). After Pass 2 the output is right on 52 of all 64 rows (81%).** Pass 2 fixes 4 of Pass 1's crosses (two names with nobody on shift, Al, Peter). Its 12 crosses: 5 hints spaCy leaves (Will ×2, HB, Turner, two Marks), 2 verbs taken for a name (*Mark the run bad*), 2 lone family names (Smith), 1 obfuscated e-mail, 1 typos over the limit (2 of 5 now caught), 1 author role lost.
+**Pass 1 alone: 44 of the 57 rows it is responsible for (77%). With the `trf` setup: 61 of 64 (95%)**, up from 52 with `sm` and no referee (step 17). Its 3 crosses: the author role Pass 2 never sees, short-name fragments over-redacted (`jd`), and one typo over the limit (`Mxhxmmxd`).
 
-**With Qwen3-8B deciding the hints: 55 of 64 (86%).** It fixes 4 of spaCy's crosses (the seven sentence-start Wills, `ASKED WILL`, both `HB`s, the two Marks of slide 5) and breaks 1 (`Al called.` judged a word: a leak). Its 9 crosses: 2 verbs read as the person (*Mark the run bad*), `Turner` judged a word, `Al`, 2 lone family names (Smith), 1 obfuscated e-mail, 1 typos, 1 author role. The LLM column keeps spaCy `sm` for undeclared names, so only the referee differs; it was computed in step 19, with the referee outside the pipeline.
+**With Qwen3-8B as finder and referee: 57 of 64 (89%).** Over `trf` it loses `Jane Doe paged nobody.` (a leak), two verbs read as the person (*Mark the run bad*) and `Straße` taken for a name. **Both finders, Qwen referee: 58** (the leak is covered by `trf`).
 
-**Not re-run since:** the pipeline now asks a referee about every hint (step 20: no hint is left), `trf` is the default finder (step 21) and spans with digits are dropped. The step 22 probe says `trf` or Qwen3-8B as finder would fix both Smith rows. The `qwen` against `trf` re-score is the step 27 benchmark.
-
-✓ the output is right · ✗ a name or an undecided hint remains, a non-name is replaced, or a role is wrong · — a Pass 2 row, not counted for Pass 1. One mark per row and column.
+Re-scored on 3 December 2026 with `docs/rescore_examples.py` (Qwen3-8B Q4_K_M on the laptop's GPU; the finder without the case-insensitive second look planned for step 23). ✓ the output is right · ✗ a name remains, a non-name is replaced, or a role is wrong · — a Pass 2 row, not counted for Pass 1. One mark per row and column.
 
 ---
 
 # Known failures
 
-Given names that are also English words: Pass 1 gets all five rows on the next slide wrong, and the spaCy Pass 2 fixes none of them (0 ✓, 5 ✗ after both passes). With Qwen3-8B deciding the hints, 1 is fixed (both Wills) and 1 half fixed (the listed `victor`); the other 3 give it nothing to decide, because Pass 1 has already replaced the word. Pass 1 is pinned to today's behaviour by five tests in `test_replace.py`.
+Given names that are also English words: Pass 1 gets all five rows on the next slide wrong. Pass 2 fixes 1 (both Wills), with `trf` and with Qwen3-8B; with `trf` the listed `victor` is half fixed. The other 3 give Pass 2 nothing to decide, because Pass 1 has already replaced the word. Pass 1 is pinned to today's behaviour by five tests in `test_replace.py`; the fixes are dev-plan step 24.
 
-- **Product names**: a capitalised common word mid-sentence counts as a name, so *Mark 1* is replaced. Pass 2 now replaces the person too, but the product stays replaced, with spaCy and with the LLM
-- **Names missing from the word list** (Victor, Grace, Hope, Rose, Frank, Bill, …) match without regard to case: the noun *victor* is replaced too. Pass 2 cannot undo a Pass 1 replacement, so the LLM cannot help until these are hints
-- **Sentence starts**: the person is only a hint. spaCy resolves few of them: both Wills reach the record; of two Victors it replaces the wrong one. The LLM replaces both Wills and the first Victor, but also the second Victor (the winner?)
+- **Product names**: a capitalised common word mid-sentence counts as a name, so *Mark 1* is replaced. Pass 2 now replaces the person too, but the product stays replaced
+- **Names missing from the word list** (Victor, Grace, Hope, Rose, Frank, Bill, …) match without regard to case: the noun *victor* is replaced too. Pass 2 cannot undo a Pass 1 replacement
+- **Sentence starts**: the person is only a hint, and both referees replace both Wills. Of two listed Victors, both replace the second (the winner?) too
+- **Qwen3-8B as finder** also takes *Case A* for a person in every Victor sentence
 
 ```bash
 pytest tests/test_replace.py -k "word_list or listing or product_name or left_to_pass_2"
@@ -495,15 +494,15 @@ pytest tests/test_replace.py -k "word_list or listing or product_name or left_to
 
 ## Known failures · Output after each pass
 
-<p class="ctx">Each person alone on shift as Shift leader · word list holds mark, marked, will, willed, not victor (as common_en.txt today) · P2 = spaCy `sm`, LLM = spaCy `sm` + Qwen3-8B deciding the hints (step 19 snapshot) · Pass 1 fixes planned in step 24</p>
+<p class="ctx">Each person alone on shift as Shift leader · word list holds mark, marked, will, willed, not victor (as common_en.txt today) · P2 = the `trf` setup, LLM = Qwen3-8B as finder and referee · Pass 1 fixes planned in step 24</p>
 
-| P1 | P2 | LLM | Input | Pass 1 output | After Pass 2 (spaCy) | After Pass 2 (Qwen3-8B) |
+| P1 | P2 | LLM | Input | Pass 1 output | After Pass 2 (`trf`) | After Pass 2 (Qwen3-8B) |
 |:-:|:-:|:-:|---|---|---|---|
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Mark marked the Mark 1 prototype as failed.` (Mark Illaria) | `Mark marked the [Shift leader] 1 prototype as failed.` <span class="bad">product replaced, person only a hint</span> | `[Shift leader] marked the [Shift leader] 1 prototype as failed.` <span class="bad">person fixed, product still replaced</span> | `[Shift leader] marked the [Shift leader] 1 prototype as failed.` <span class="bad">the same: no hint on the product</span> |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Victor tested two cases, the victor was Case A` (Victor Knuteson) | `[Shift leader] tested two cases, the [Shift leader] was Case A` <span class="bad">noun replaced</span> | unchanged | unchanged: no hint, Pass 1 replaced both |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Victor tested two cases. Victor was Case A` | `[Shift leader] tested two cases. [Shift leader] was Case A` <span class="bad">no hint</span> | unchanged: the second Victor (the winner?) stays replaced | unchanged: no hint |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | same two sentences, `victor` added to the word list | unchanged, Victor at each sentence start a <span class="hint">hint</span>; `Asked Victor` still replaced | first: unchanged, the person leaks · second: `Victor tested two cases. [Shift leader] was Case A` <span class="bad">the wrong Victor</span> | first: `[Shift leader] tested two cases, the victor was Case A` <span class="ok">right</span> · second: `[Shift leader] tested two cases. [Shift leader] was Case A` <span class="bad">both Victors</span> |
-| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `Will willed the rack to win … Will will record the result.` (Will Williamson) | unchanged, both Wills <span class="hint">hints</span> | unchanged: both Wills leak | `[Shift leader] willed the rack to win … [Shift leader] will record the result.` <span class="ok">both Wills</span> |
+| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Mark marked the Mark 1 prototype as failed.` (Mark Illaria) | `Mark marked the [Shift leader] 1 prototype as failed.` <span class="bad">product replaced, person only a hint</span> | `[Shift leader] marked the [Shift leader] 1 prototype as failed.` <span class="bad">person fixed, product still replaced</span> | the same |
+| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Victor tested two cases, the victor was Case A` (Victor Knuteson) | `[Shift leader] tested two cases, the [Shift leader] was Case A` <span class="bad">noun replaced</span> | unchanged | `… the [Shift leader] was [person]` <span class="bad">and Case A taken for a person</span> |
+| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Victor tested two cases. Victor was Case A` | `[Shift leader] tested two cases. [Shift leader] was Case A` <span class="bad">no hint</span> | unchanged: the second Victor (the winner?) stays replaced | `… [Shift leader] was [person]` <span class="bad">and Case A</span> |
+| <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | same two sentences, `victor` added to the word list | unchanged, Victor at each sentence start a <span class="hint">hint</span>; `Asked Victor` still replaced | first: `[Shift leader] tested two cases, the victor was Case A` <span class="ok">right</span> · second: `[Shift leader] tested two cases. [Shift leader] was Case A` <span class="bad">both Victors</span> | first: `… the [person] was [person]` <span class="bad">noun and Case A</span> · second: both Victors and Case A |
+| <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Will willed the rack to win … Will will record the result.` (Will Williamson) | unchanged, both Wills <span class="hint">hints</span> | `[Shift leader] willed the rack to win … [Shift leader] will record the result.` <span class="ok">both Wills</span> | the same <span class="ok">both Wills</span> |
 
 ---
 
@@ -577,9 +576,9 @@ People caught per group (GPU). Every run number, channel, detector name and jarg
 | Non-English names (9) | 8 | **9** | `trf`: *Takahashi*-san |
 | Product: *Mark* next to *Mark 1* (1 / 7 words) | 1 / 6 | 1 / 7 | `trf` touched *Grafana* |
 
-- Proposed for step 23: a **case-insensitive second look** for a name not found as written (Qwen → 41/45); a combined Qwen + `trf` finder to measure in step 27
-- Q55, proposed: no global expert list (Q47 stays dropped): Qwen caught every lone family name in a sentence
-- Known limitation: a login with a digit (`jdoe2`) is never found by Pass 2. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-finder-probe.md)
+- Decided for step 23: a **case-insensitive second look** for a name not found as written (Qwen → 41/45); a combined Qwen + `trf` finder, measured in step 27
+- Decided (Q55): no global expert list, Q47 dropped: Qwen caught every lone family name in a sentence
+- Accepted: a login with a digit (`jdoe2`) is never found by Pass 2; logins should not appear in an entry. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-finder-probe.md)
 
 ---
 
