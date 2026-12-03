@@ -92,3 +92,14 @@ def test_main_against_a_stub_llm_writes_json(tmp_path):
     data = json.loads(out.read_text())
     assert data["llm:stub"]["summary"]["all"]["people"][0] == 0
     assert len(data["llm:stub"]["items"]) == 68
+
+
+# --- box 5: from the container to a llama-server on the host -------------------------------
+
+def test_the_docker_host_needs_an_explicit_allow():
+    """The probe in the container reaches the host's server as ``host.docker.internal``. It is not
+    a default local name: it is accepted only when allowlisted, and the gate keeps --network none."""
+    with pytest.raises(ValueError):
+        parse_referee("llm:x=http://host.docker.internal:8080")
+    _, referee = parse_referee("llm:x=http://host.docker.internal:8080", allow=["host.docker.internal"])
+    assert referee.url == "http://host.docker.internal:8080"
