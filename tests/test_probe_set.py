@@ -101,3 +101,62 @@ def test_a_word_missing_from_its_sentence_is_refused(tmp_path):
     bad.write_text("- {group: g, split: tune, sentence: 'Ran.', word: Will, candidate: Will Ames, label: person}\n")
     with pytest.raises(ProbeSetError, match="not in"):
         load_probe_set(bad)
+
+
+# --- step 25, box 2: the hint kinds new since step 24 ----------------------------------------
+
+from anonymizer.matcher import match                      # noqa: E402
+from anonymizer.people import Person                      # noqa: E402
+from anonymizer.variants import variants                  # noqa: E402
+from anonymizer.wordlists import NAME_WORDS, common_words, load_word_lists   # noqa: E402
+
+NEW_GROUPS = ("name-word", "lower-will-mark", "next-to-name")
+OTHER = Person(id=99, familyname="Okonkwo", givenname="Ada")   # the person behind each role token
+
+
+def person(candidate: str, id: int = 1) -> Person:
+    given, family = candidate.split(" ", 1)
+    return Person(id=id, familyname=family, givenname=given)
+
+
+def test_the_new_hint_kinds_have_their_groups(items):
+    groups = {i.group for i in items}
+    assert set(NEW_GROUPS) <= groups
+
+
+@pytest.mark.parametrize("group", ["name-word", "lower-will-mark"])
+def test_each_lower_case_entry_is_an_ambiguous_word_hint_of_pass_1(items, group):
+    """With the candidate on shift and the tracked word lists, Pass 1 makes the entry's hint an
+    ``ambiguous-word`` hint (step 24, Q60 a) and replaces nothing."""
+    words = common_words()
+    entries = [i for i in items if i.group == group]
+    assert entries
+    for i in entries:
+        m = match(i.sentence, variants([person(i.candidate)], words), words)
+        assert m.replaced == (), i.sentence
+        assert [(h.start, h.end, h.reason) for h in m.hints if h.start == i.hint.start] == \
+            [(i.hint.start, i.hint.end, "ambiguous-word")], i.sentence
+
+
+def test_the_name_words_come_from_name_words_txt(items):
+    name_words = load_word_lists(NAME_WORDS)
+    assert {i.word for i in items if i.group == "name-word"} <= name_words
+    assert {i.word for i in items if i.group == "lower-will-mark"} == {"will", "mark"}
+
+
+def test_each_next_to_name_entry_stays_a_hint_beside_another_persons_name(items):
+    """Put back a name for each role token, of someone else on shift: Pass 1 replaces it and
+    leaves the entry's word a hint of the candidate, not joined to it (step 24 joins the same
+    person only)."""
+    words = common_words()
+    entries = [i for i in items if i.group == "next-to-name"]
+    assert entries
+    for i in entries:
+        raw = i.sentence
+        for token in ("[Shift leader]", "[DQM shifter]", "[Technical shifter]"):
+            raw = raw.replace(token, OTHER.familyname)
+        assert "[" not in raw, i.sentence
+        m = match(raw, variants([person(i.candidate), OTHER], words), words)
+        assert {s.text for s in m.replaced} == {OTHER.familyname}, i.sentence
+        assert any(h.text == i.word and h.person_ids == (1,) for h in m.hints), i.sentence
+        assert all(r.person_ids == (OTHER.id,) for r in m.replaced), i.sentence
