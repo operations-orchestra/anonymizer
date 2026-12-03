@@ -75,7 +75,8 @@ class Target:
 
     start: int
     end: int
-    label: str          # person or word
+    label: str          # person, word, or role: a name put back for a role token (``_put_back``),
+                        # which Pass 1 replaces; never scored, never an extra replacement
     name: str           # the stretch as written
     path: str = TEXT_PATH
 
@@ -216,8 +217,12 @@ def _put_back(text: str, targets: Iterable[Target]) -> tuple[str, tuple[Target, 
     def move(i: int) -> int:
         return i + sum(d for end, d in shifts if end <= i)
 
-    moved = tuple(Target(move(t.start), move(t.end), t.label, t.name, t.path) for t in targets)
-    return "".join(out), moved, tuple(people.values()), roles
+    moved = [Target(move(t.start), move(t.end), t.label, t.name, t.path) for t in targets]
+    starts = [m.start() + sum(d for end, d in shifts if end <= m.start()) for m in _TOKEN.finditer(text)]
+    names = [n for n in out[1::2]]
+    moved += [Target(a, a + len(n), "role", n) for a, n in zip(starts, names)]
+    moved.sort(key=lambda t: (t.start, t.end))
+    return "".join(out), tuple(moved), tuple(people.values()), roles
 
 
 def hint_inputs(path: Optional[os.PathLike | str] = None) -> list[BenchText]:
@@ -326,13 +331,15 @@ def _touches(stretches, a: int, b: int) -> bool:
 def _row(r: TextResult, acc: dict) -> Optional[bool]:
     """Add ``r`` to the tallies in ``acc``; whether its row is right, ``None`` if it is not scored."""
     item = r.item
-    scored = bool(item.expected or item.targets or item.marks)
+    scored = bool(item.expected or any(t.label != "role" for t in item.targets) or item.marks)
     if r.held_back:
         return False if scored else None
     by_path = {s.path: s for s in r.strings}
     right = True
     for t in item.targets:
         s = by_path[t.path]
+        if t.label == "role":
+            continue
         if t.label == "person":
             acc["people"][1] += 1
             hit = _covered(s.raw, t.start, t.end, s.replaced)

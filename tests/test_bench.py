@@ -188,7 +188,7 @@ def test_the_hint_probe_set_becomes_one_input_per_entry(fixture_path):
     assert len(inputs) == len(entries)
     for e, i in zip(entries, inputs):
         assert i.group == e.group and i.note == e.split
-        assert [(i.text[t.start:t.end], t.label) for t in i.targets] == \
+        assert [(i.text[t.start:t.end], t.label) for t in i.targets if t.label != "role"] == \
             ([] if e.label == "ambiguous" else [(e.word, e.label)])
         assert i.people[0].id == 1 and i.roles[1] == ("Shift leader",) and i.words is None
 
@@ -243,7 +243,7 @@ def test_the_span_probe_set_has_only_its_role_tokens_people_on_shift(fixture_pat
     for e, i in zip(entries, inputs):
         if not ROLE_TOKEN.search(e.text):
             assert i.people == () and i.text == e.text
-        assert [(i.text[t.start:t.end], t.label, t.name) for t in i.targets] == \
+        assert [(i.text[t.start:t.end], t.label, t.name) for t in i.targets if t.label != "role"] == \
             [(e.text[a:b], label, name) for a, b, label, name in e.targets]
 
 
@@ -489,3 +489,11 @@ def test_misses_name_marks_only_for_inputs_that_have_marks():
     item = T("Asked Smith.", expected=("Asked Smith.",))
     lines = bench.misses(result(item, ["Asked [person]."], [[(6, 11)]]))
     assert lines == ["got 'Asked [person].', expected 'Asked Smith.'"]
+
+
+def test_a_put_back_name_is_neither_scored_nor_extra(fixture_path):
+    """Pass 1 replaces the names put back for role tokens; that is neither a person caught nor an
+    extra replacement."""
+    inputs = bench.span_inputs(fixture_path("span_probe.example.yaml"))
+    s = bench.score([run_text(i, bench_setup("pass1")) for i in inputs])
+    assert s["extra"] == 0 and s["people"] == [0, 45] and s["words"] == [45, 45]
