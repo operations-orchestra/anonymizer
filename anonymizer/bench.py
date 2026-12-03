@@ -112,7 +112,7 @@ class TextResult:
     seconds: float
     hints: int                                 # hints Pass 1 made
     referee_calls: int                         # hints sent to the referee
-    error: Optional[str] = None                # the exception's type name when the input was held back
+    error: Optional[str] = None                # why the input was held back (``_why``)
 
     @property
     def held_back(self) -> bool:
@@ -131,6 +131,15 @@ class _Directory:
 
 def _paths(n: int) -> list[str]:
     return [TEXT_PATH] + [f"/more/{i}" for i in range(n)]
+
+
+def _why(e: BaseException) -> str:
+    """``Pass2Unavailable``'s message (which never holds the text) and the type of each cause below it."""
+    chain, x = [f"{type(e).__name__}: {e}"], e.__cause__
+    while x is not None:
+        chain.append(type(x).__name__)
+        x = x.__cause__
+    return " <- ".join(chain)
 
 
 def run_text(item: BenchText, setup: Setup, deadline: Optional[float] = DEFAULT_PASS2_DEADLINE) -> TextResult:
@@ -156,7 +165,7 @@ def run_text(item: BenchText, setup: Setup, deadline: Optional[float] = DEFAULT_
             strings, hints = tuple(strings), counts.hints
             outputs = tuple(s.anonymized for s in strings)
     except Pass2Unavailable as e:
-        return TextResult(item, setup.name, (), (), time.perf_counter() - t0, 0, referee.calls, type(e).__name__)
+        return TextResult(item, setup.name, (), (), time.perf_counter() - t0, 0, referee.calls, _why(e))
     return TextResult(item, setup.name, outputs, strings, time.perf_counter() - t0, hints, referee.calls)
 
 

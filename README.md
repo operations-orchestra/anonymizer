@@ -96,6 +96,7 @@ Expected result: every test passes, and one is skipped (below). On 3 December 20
 | `pytest tests/test_referee.py tests/test_referee_wiring.py tests/test_probe.py` | the hint referees (LLM against a stub server on 127.0.0.1), how Pass 2 uses them, and the probe |
 | `pytest tests/test_finder.py tests/test_span_probe.py tests/test_span_probe_set.py` | the LLM span finder's contract (stub server) and the finder probe |
 | `pytest tests/test_setups.py` | the named Pass 2 setups |
+| `pytest tests/test_bench.py` | the benchmark: harness, input sets, scores, test-suite capture |
 | `pytest tests/test_matcher.py -k mark` | the tests whose names contain `mark` |
 | `pytest tests/test_replace.py -k "word_list or listing or product_name or left_to_pass_2"` | the five known Pass 1 limits left to Pass 2 (Mark, Victor, Will) |
 | `pytest -v` | one line per test, with its name |
@@ -152,7 +153,7 @@ ambiguous entries, errors and time per call; `--json FILE` keeps every verdict. 
 Results (3 December 2026, laptop GPU, step 25 set): Qwen3-8B caught 88/90 people and kept 66/89
 words, against 77/90 and 52/89 for the `en_core_web_trf` tag referee; see the probe record in
 `dev-log/anonymizer/2026-12-03-llm-probe.md` (the slides in [`docs/slides.md`](docs/slides.md)
-still show the 68-hint set of step 19).
+show the 68-hint set of step 19 per sentence; the step 27 benchmark slide has the grown set).
 
 ### The span-finder probe
 
@@ -171,15 +172,24 @@ names the model gave that the text does not hold, errors and time per record. Fi
 40/45 people and 43/45 words at 13 ms per record; Qwen3-8B 39/45 and 44/45 at 165 ms (GPU) and
 364 ms (CPU). They miss different people. Record: `dev-log/anonymizer/2026-12-03-llm-finder-probe.md`.
 
-### Re-scoring the slides' examples
+### Measuring every setup (benchmark)
 
-`docs/rescore_examples.py` runs every example row of [`docs/slides.md`](docs/slides.md) through
-Pass 1 alone, the `trf` setup, Qwen3-8B as finder and referee, and both finders together, and
-prints each output (the slides' marks are judged from them). It needs `llama-server`:
+`python -m anonymizer.bench` (step 27) runs input sets end to end through Pass 1 alone (`pass1`)
+and each named setup (`trf`, `qwen`, `combined`, `combined-tags`), and scores them: people caught,
+words kept, extra replacements, rows right, held-back inputs, time, hints and referee calls per
+text, and for a toy set audit recall and over-redaction. The input sets are the test suite's texts
+(`bench collect` records every text the tests run through Pass 1, with its context), the slides'
+example rows with their right outputs (`anonymizer/bench_slides.py`), both probe sets and a toy set:
 
 ```bash
 cd operations-orchestra/anonymizer
-PYTHONPATH=.:../example-device python docs/rescore_examples.py --llm http://127.0.0.1:8080
+python -m anonymizer.bench collect /tmp/capture.jsonl
+python -m anonymizer.bench run --tests /tmp/capture.jsonl --slides --hint --span --toy OUT \
+    --llm-url http://127.0.0.1:8080 --json /tmp/bench.json --misses
 ```
 
-On 3 December 2026: `trf` 61/64 rows right, Qwen3-8B 57/64, both finders 58/64.
+`--setup` picks setups (default all five); `--limit N` takes the first N inputs per set. In the
+image, add `--allow host.docker.internal` and `--llm-url http://host.docker.internal:8080`. On
+3 December 2026 (laptop GPU): toy recall `trf` 0.993, both combined setups 1.000; slides `trf`
+62/64, `combined-tags` 58, `qwen` and `combined` 55. Record:
+`dev-log/anonymizer/2026-12-03-benchmark.md`.

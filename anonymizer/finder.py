@@ -136,6 +136,3 @@ class LlamaSpanModel:
         spans, self.missing = locate_names(text, self.names(text))
         return [s for s in spans if s.text not in self.jargon]
 
-
-# The step 22 probe's name for it, kept for scripts written then.
-LlamaFinder = LlamaSpanModel

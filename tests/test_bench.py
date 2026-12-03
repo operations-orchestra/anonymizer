@@ -128,7 +128,7 @@ def test_the_tracked_word_lists_are_used_when_none_are_given():
 def test_a_failing_finder_holds_the_text_back():
     item = BenchText("unit", "5", "Asked Will.", people=(WILL,), roles={7: SL})
     r = run_text(item, Setup("down", Raising(), FixedReferee("word")))
-    assert r.held_back and r.outputs == () and r.error == "Pass2Unavailable"
+    assert r.held_back and r.outputs == () and r.error == "Pass2Unavailable: Pass 2 failed (RuntimeError); record held back <- RuntimeError"
 
 
 def test_several_texts_of_one_input_are_run_in_one_context():
@@ -497,3 +497,10 @@ def test_a_put_back_name_is_neither_scored_nor_extra(fixture_path):
     inputs = bench.span_inputs(fixture_path("span_probe.example.yaml"))
     s = bench.score([run_text(i, bench_setup("pass1")) for i in inputs])
     assert s["extra"] == 0 and s["people"] == [0, 45] and s["words"] == [45, 45]
+
+
+def test_the_llama_finder_alias_is_gone_with_the_rescoring_script():
+    """``finder.LlamaFinder`` was kept only for ``docs/rescore_examples.py``, which the benchmark
+    replaces (feature debt, step 23)."""
+    from anonymizer import finder
+    assert not hasattr(finder, "LlamaFinder")
