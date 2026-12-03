@@ -326,13 +326,16 @@ def test_a_name_beside_a_token_is_replaced_and_the_token_kept(directory, shifts)
     assert (a.replaced, a.removed, a.found_by_model) == (1, 1, 1)
 
 
-def test_mark_beside_the_shift_leader_token_becomes_the_same_role(directory, shifts):
-    # "Mark Elils": the typo is a fuzzy hit, Mark at the sentence start a hint (known limitation).
-    anon = Pass1Anonymizer(directory, shifts, model=FakeModel("Mark [Shift leader]"), referee=KEEP)
+def test_mark_beside_his_misspelt_family_name_is_replaced_whole_by_pass_1(directory, shifts):
+    # "Mark Elils": the typo is a fuzzy hit and Mark at the sentence start a hint of the same
+    # person, so Pass 1 joins them (step 24): one token, nothing left to Pass 2.
+    model = FakeModel("Mark")
+    anon = Pass1Anonymizer(directory, shifts, model=model, referee=KEEP)
     t = anon.trace(record("Mark Elils confirmed.", t_event=EVENING, t_recorded=EVENING))
-    assert t.anonymized.record.text == "[Shift leader] [Shift leader] confirmed."
+    assert t.anonymized.record.text == "[Shift leader] confirmed."
+    assert model.read == ["[Shift leader] confirmed."]
     assert t.unresolved_hints == 0
-    assert (t.anonymized.replaced, t.anonymized.removed, t.anonymized.found_by_model) == (2, 0, 1)
+    assert (t.anonymized.replaced, t.anonymized.removed, t.anonymized.found_by_model) == (1, 0, 0)
 
 
 def test_a_span_entirely_inside_a_token_changes_nothing_and_counts_nothing(directory, shifts):

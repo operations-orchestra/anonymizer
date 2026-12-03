@@ -202,9 +202,50 @@ def test_a_common_word_in_all_caps_is_a_hint():
     assert [(s.text, s.reason) for s in m.hints] == [("WILL", "common-word")]
 
 
-def test_a_common_word_in_lower_case_mid_sentence_is_an_ordinary_word():
+def test_a_common_word_in_lower_case_mid_sentence_is_a_hint():
+    # Step 24 (Q60 a): the referee decides "the crate will trip" against "asked will".
     m = will("The crate will trip again.")
+    assert m.replaced == ()
+    assert [(s.text, s.reason, s.person_ids) for s in m.hints] == [("will", "ambiguous-word", (7,))]
+
+
+MARK_W = Person(id=8, familyname="Ellis", givenname="Mark")
+MARK_WORDS = frozenset({"mark"})
+
+
+def mark(text):
+    return match(text, variants([MARK_W], MARK_WORDS), MARK_WORDS)
+
+
+@pytest.mark.parametrize("text", [
+    "Tested the Mark 1 prototype.",
+    "Mark 1 prototype tested.",            # also at a sentence start
+    "The Mark II board is in.",
+    "Moved to Mark-2 boards.",
+    "MARK 3 IS IN",
+])
+def test_a_capitalised_common_word_name_followed_by_a_number_is_a_word(text):
+    # Step 24 (Q60 b): a product name, neither replaced nor a hint.
+    m = mark(text)
     assert m.replaced == () and m.hints == ()
+
+
+@pytest.mark.parametrize("text, replaced, hinted", [
+    ("Asked Mark 2 times.", [], []),          # accepted: read as a product name (Q60 b)
+    ("Asked Mark I think.", ["Mark"], []),    # a lone I is the pronoun, not a numeral
+    ("Asked Mark, 2 runs bad.", ["Mark"], []),
+    ("Asked Mark\n2 runs bad.", ["Mark"], []),
+    ("set mark 2 on the plot", [], ["mark"]),  # only a capitalised name is spared
+])
+def test_only_a_number_right_after_a_capitalised_name_makes_it_a_word(text, replaced, hinted):
+    m = mark(text)
+    assert [s.text for s in m.replaced] == replaced
+    assert [s.text for s in m.hints] == hinted
+
+
+def test_a_name_that_is_not_a_common_word_is_matched_before_a_number():
+    m = match("Asked Ellis 2 times.", variants([MARK_W], MARK_WORDS), MARK_WORDS)
+    assert [s.text for s in m.replaced] == ["Ellis"]
 
 
 def test_the_full_name_is_not_a_single_token():
@@ -407,7 +448,7 @@ def mark_on_shift(directory):
     ("Called Mark about it.", ["Mark"], []),
     ("MARK\nNothing to report.", [], ["MARK"]),
     ("Run 3 bad.\nMark checked the HV.", [], ["Mark"]),
-    ("Remember to mark the run bad.", [], []),
+    ("Remember to mark the run bad.", [], ["mark"]),   # a hint since step 24 (Q60 a)
 ])
 def test_mark_on_shift(mark_on_shift, text, replaced, hinted):
     m = match(text, mark_on_shift, JARGON)
@@ -423,7 +464,45 @@ def test_an_exact_common_word_is_never_matched_fuzzily_for_someone_else():
     vs = variants([turner, turney], words)
     m = match("Turner checked it. The turner was off.", vs, words)
     assert m.replaced == ()
-    assert spans(m.hints) == [("Turner", "common-word", (41,))]
+    assert spans(m.hints) == [("Turner", "common-word", (41,)), ("turner", "ambiguous-word", (41,))]
+
+
+# --- step 24, box 4: a hint joins the replaced span of the same person next to it -------------
+
+MARK_IN = frozenset({"mark"})
+
+
+@pytest.fixture(scope="module")
+def mark_ellis(directory):
+    return variants([directory.get(MARK)], MARK_IN)
+
+
+@pytest.mark.parametrize("text, joined, reason", [
+    ("Mark Elils confirmed.", "Mark Elils", "fuzzy"),        # a sentence-start hint + a fuzzy hit
+    ("Shift leader: Mark Elils", "Mark Elils", "fuzzy"),     # after a colon
+    ("the HV was ok, mark  Elils said", "mark  Elils", "fuzzy"),  # lower-case hint, two spaces
+])
+def test_a_hint_next_to_a_replaced_span_of_the_same_person_is_replaced_with_it(mark_ellis, text, joined, reason):
+    m = match(text, mark_ellis, MARK_IN)
+    assert spans(m.replaced) == [(joined, reason, (MARK,))]
+    assert m.hints == ()
+
+
+@pytest.mark.parametrize("text, hinted", [
+    ("Elils. Mark checked.", ["Mark"]),        # punctuation between: not joined
+    ("Mark, Elils checked.", ["Mark"]),
+])
+def test_a_hint_is_joined_only_across_white_space(mark_ellis, text, hinted):
+    m = match(text, mark_ellis, MARK_IN)
+    assert [s.text for s in m.replaced] == ["Elils"]
+    assert [s.text for s in m.hints] == hinted
+
+
+def test_a_hint_next_to_someone_else_is_not_joined(directory):
+    vs = variants([directory.get(MARK), directory.get(JANE)], MARK_IN)
+    m = match("Mark Jane Doe called.", vs, MARK_IN)
+    assert spans(m.replaced) == [("Jane Doe", "exact", (JANE,))]
+    assert spans(m.hints) == [("Mark", "common-word", (MARK,))]
 
 
 # --- adjacent hits of one person merge into one span (step 6's known limitation) ------------

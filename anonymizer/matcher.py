@@ -22,8 +22,11 @@ jargon word: "Peter" near Pieter, "Bakers" near Baker.
 
 An exact single-token match that is a common or jargon word ("Mark the run bad") follows the
 position rule (Q15): replaced when capitalised mid-sentence ("Called Mark"); a hint
-(``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and
-nothing at all in lower case mid-sentence, where it is the ordinary word.
+(``common-word``) at the start of the text, a sentence or a line, or in all caps ("MARK"); and a
+hint (``ambiguous-word``) in lower case mid-sentence ("the victor of the bet" against "asked
+victor"), so the hint referee decides it (Q60 a, step 24). A capitalised one directly followed by
+a number ("Mark 1 prototype", "Mark II", "Mark-2") is a product name: neither replaced nor a hint
+(Q60 b, step 24).
 
 Every e-mail address is replaced (Q5): a known address keeps its owner (``exact``), any other one
 has none (``pattern``). Nothing inside an address is matched apart from it. Phone numbers
@@ -43,7 +46,9 @@ write ``[role]'s`` in every case.
 Adjacent replaced names that share a person, with only white space between them, merge into
 one span of the people they share: "Muhammad Haddad" is a spelling and a family name, but one
 person and one token. The merged span is ``fuzzy`` if either part was. Logins and e-mails never
-merge.
+merge. A word hint (``common-word`` or ``ambiguous-word``) next to such a name, with only white
+space between and a person in common, is replaced with it (step 24): in "Mark Elils confirmed."
+the sentence-start "Mark" joins the misspelt family name.
 
 A replaced form that belongs to several people on shift is a ``shared-name``: it keeps all their
 ids, and ``role_token`` gives it the roles they share, or ``[person]`` if they share none.
@@ -164,9 +169,10 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     for (a, b, reason), vs in list(found.items()):
         if any(v.common_word and " " not in v.form for v in vs):
             del found[a, b, reason]
+            if text[a].isupper() and _NUMBER_AFTER.match(text, b):
+                continue  # "Mark 1 prototype", "Mark II": a word (Q60 b)
             position = _position(text, a, b)
-            if position:
-                found.setdefault((a, b, reason if position == "replace" else "common-word"), []).extend(vs)
+            found.setdefault((a, b, _POSITION_REASON.get(position, reason)), []).extend(vs)
     for i, j, vs in _fuzzy(norm.text, [v for v in variants if v.fuzzy_ok]):
         a, b = norm.to_original(i, j)
         if (a, b) in exact:
@@ -180,12 +186,39 @@ def match(text: str, variants: Iterable[Variant], words: frozenset[str] | None =
     spans = [_span(text, a, b, vs, reason) for (a, b, reason), vs in found.items()]
     spans = patterns + [s for s in spans if not any(_overlap(s, p) for p in patterns)]
     replaced, losers = _resolve([s for s in spans if s.reason not in _HINTS])
+    word_hints = [h for h in spans if h.reason in _HINTS]
+    replaced, word_hints = _join(text, replaced, word_hints)
     replaced = _merge(text, _sorted(replaced))
     replaced = [replace(s, reason="shared-name") if len(s.person_ids) > 1 and s.kind not in ("email", "phone") else s
                 for s in replaced]
-    hints = [h for h in spans if h.reason in _HINTS] + losers
+    hints = word_hints + losers
     hints = [piece for h in hints for piece in outside(text, h, replaced)]
     return Matches(_sorted(replaced), _sorted(hints))
+
+
+def _join(text: str, replaced: list[Span], hints: list[Span]) -> tuple[list[Span], list[Span]]:
+    """Step 24: a word hint with only white space between it and a replaced name of a person it
+    shares becomes a replaced candidate (``exact``, or ``fuzzy`` for an ``ambiguous-word`` hint),
+    for ``_merge`` to join: "Mark Elils confirmed." is replaced whole. Repeats until nothing moves."""
+    replaced, hints = list(replaced), list(hints)
+    moved = True
+    while moved:
+        moved = False
+        for h in hints:
+            if any(_overlap(h, r) for r in replaced):
+                continue
+            if any(r.kind in ("name", "initials") and set(h.person_ids) & set(r.person_ids)
+                   and (_gap(text, h, r) or _gap(text, r, h)) for r in replaced):
+                hints.remove(h)
+                replaced.append(replace(h, reason="fuzzy" if h.reason == "ambiguous-word" else "exact"))
+                moved = True
+                break
+    return replaced, hints
+
+
+def _gap(text: str, left: Span, right: Span) -> bool:
+    """Only white space (at least one character) lies between ``left`` and ``right``."""
+    return left.end < right.start and text[left.end:right.start].isspace()
 
 
 def _merge(text: str, spans: tuple[Span, ...]) -> list[Span]:
@@ -253,8 +286,15 @@ _SENTENCE_END = frozenset(".!?:\n\r")
 _OPENERS = frozenset(" \t\"'“‘«([{-*•#>")
 
 
-def _position(text: str, start: int, end: int) -> str | None:
-    """Q15 for a common word at ``text[start:end]``: "replace", "hint", or None (an ordinary word)."""
+# A number right after a word: spaces or a hyphen, then a digit or a Roman numeral of two letters
+# or more (a lone "I" is the pronoun). Not across a line break or punctuation.
+_NUMBER_AFTER = re.compile(r"(?:[ \t]+|-)(?:\d|[IVX]{2,}(?!\w))")
+_POSITION_REASON = {"hint": "common-word", "lower": "ambiguous-word"}  # "replace" keeps the match's reason
+
+
+def _position(text: str, start: int, end: int) -> str:
+    """Q15 for a common word at ``text[start:end]``: "replace", "hint", or "lower" (lower case
+    mid-sentence: a hint too since step 24, Q60 a)."""
     word = text[start:end]
     if len(word) > 1 and word.isupper():
         return "hint"
@@ -263,7 +303,7 @@ def _position(text: str, start: int, end: int) -> str | None:
         i -= 1
     if i < 0 or text[i] in _SENTENCE_END:
         return "hint"
-    return "replace" if word[:1].isupper() else None
+    return "replace" if word[:1].isupper() else "lower"
 
 
 def _sorted(spans: list[Span]) -> tuple[Span, ...]:
