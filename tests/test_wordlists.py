@@ -5,7 +5,7 @@ The lists hold no names of people. The loader tests write their own synthetic li
 from pathlib import Path
 
 from anonymizer.normalise import normalise
-from anonymizer.wordlists import COMMON_EN, JARGON, common_words, load_word_lists
+from anonymizer.wordlists import COMMON_EN, JARGON, NAME_WORDS, common_words, load_word_lists
 
 DATA = Path(__file__).resolve().parents[1] / "anonymizer" / "data"
 
@@ -63,8 +63,9 @@ def test_loader_skips_entries_that_fold_to_nothing(tmp_path):
 
 def test_default_lists_are_the_tracked_files():
     assert JARGON == DATA / "jargon.txt" and COMMON_EN == DATA / "common_en.txt"
+    assert NAME_WORDS == DATA / "name_words.txt"
     words = common_words()
-    assert words == load_word_lists(JARGON, COMMON_EN)
+    assert words == load_word_lists(JARGON, COMMON_EN, NAME_WORDS)
     assert {"hcal", "he", "doc", "mark", "cafe"} <= words
     assert all(normalise(word).text == word for word in words)
     assert common_words() is words
@@ -79,3 +80,22 @@ def test_jargon_leaves_out_glossary_terms_that_are_given_names():
     # Held back on purpose: matching these as jargon would weaken matching of people with that name.
     entries = {entry.casefold() for entry in _entries(DATA / "jargon.txt")}
     assert not {"victor", "alice", "ann", "rob", "susy", "ping", "roi", "bran", "bu", "fu", "mao"} & entries
+
+
+# --- dev-plan step 24, box 1: names that are English words but not in common_en.txt (Q60 a) ---
+
+def test_name_words_holds_names_that_are_words_missing_from_the_english_list():
+    entries = _entries(DATA / "name_words.txt")
+    assert {"victor", "dean", "june", "hunter"} <= set(entries)
+    assert all(entry == entry.lower() for entry in entries)
+    assert not set(entries) & set(_entries(DATA / "common_en.txt"))  # only what the English list lacks
+    assert len(entries) == len(set(entries))
+
+
+def test_name_words_header_says_what_belongs_in_it():
+    header = (DATA / "name_words.txt").read_text(encoding="utf-8").splitlines()[0]
+    assert header.startswith("#") and "Q60" in header
+
+
+def test_name_words_are_common_words():
+    assert {"victor", "dean", "june", "hunter", "grace", "rose"} <= common_words()
