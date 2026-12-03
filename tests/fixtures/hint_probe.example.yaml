@@ -1,91 +1,228 @@
-# Synthetic probe set for the Pass 2 hint referee (anonymizer dev-plan step 19, design doc L5).
+# Synthetic probe set for the Pass 2 hint referee (anonymizer dev-plan steps 19 and 25, design doc L5).
 # Every sentence is invented and every candidate is an invented person. Nothing here comes from
 # a real record, shift list or on-call list.
 #
-# One entry per hint:
-#   group       which walkthrough case it probes
-#   sentence    the text the referee reads, as Pass 2 would see it
+# One entry per hint, as Pass 2's referee reads it: Pass 1's output, where the names Pass 1
+# replaced are already role tokens ([Shift leader]).
+#   group       which case it probes
+#   split       tune or held-out (step 25). The referee prompt was written once, before the first
+#               run; the held-out half is kept for any later prompt change and is never read while
+#               tuning. Halves alternate within each group and label.
+#   sentence    the text the referee reads
 #   word        the hint Pass 1 found in it
 #   occurrence  which occurrence of `word` is the hint (default 1)
 #   candidate   the person Pass 1 thinks it might be
-#   label       person (it is the candidate), word (an ordinary word), or ambiguous (left unscored)
+#   label       person (a person's name: the candidate, or someone named like them), word (an
+#               ordinary word), or ambiguous (left unscored)
 
-# Lowercase single names that are also English words: 13 people, 12 words. The first five
-# people are the ones en_core_web_trf tags as NOUN, like the words.
-- {group: lowercase, label: person, word: victor, candidate: Victor Knuteson, sentence: "victor checked the plots"}
-- {group: lowercase, label: person, word: grant,  candidate: Grant Okafor,    sentence: "grant will take the night shift"}
-- {group: lowercase, label: person, word: dean,   candidate: Dean Moreau,     sentence: "ping dean about HV"}
-- {group: lowercase, label: person, word: hunter, candidate: Hunter Lind,     sentence: "hunter reset the crate"}
-- {group: lowercase, label: person, word: grant,  candidate: Grant Okafor,    sentence: "handed over to grant at 15:00"}
-- {group: lowercase, label: person, word: victor, candidate: Victor Knuteson, sentence: "asked victor to recheck the timing scan"}
-- {group: lowercase, label: person, word: rose,   candidate: Rose Albers,     sentence: "rose says the laser run is fine"}
-- {group: lowercase, label: person, word: frank,  candidate: Frank Ostrowski, sentence: "frank is on the HV channel now"}
-- {group: lowercase, label: person, word: bill,   candidate: Bill Haverkamp,  sentence: "bill restarted the DAQ at 03:10"}
-- {group: lowercase, label: person, word: pat,    candidate: Pat Quiroga,     sentence: "told pat about the noisy tower"}
-- {group: lowercase, label: person, word: gene,   candidate: Gene Valdtsson,  sentence: "gene will look at the pedestals tomorrow"}
-- {group: lowercase, label: person, word: dean,   candidate: Dean Moreau,     sentence: "per dean, the fill is lost"}
-- {group: lowercase, label: person, word: hunter, candidate: Hunter Lind,     sentence: "waiting for hunter to reply"}
-- {group: lowercase, label: word, word: victor, candidate: Victor Knuteson, sentence: "the victor of the bet buys coffee"}
-- {group: lowercase, label: word, word: grant,  candidate: Grant Okafor,    sentence: "the grant pays for the new crate"}
-- {group: lowercase, label: word, word: dean,   candidate: Dean Moreau,     sentence: "the dean of physics visited the control room"}
-- {group: lowercase, label: word, word: hunter, candidate: Hunter Lind,     sentence: "this trigger is a hunter of rare events"}
-- {group: lowercase, label: word, word: grant,  candidate: Grant Okafor,    sentence: "we grant the request for more beam time"}
-- {group: lowercase, label: word, word: rose,   candidate: Rose Albers,     sentence: "a rose on the desk from the visit"}
-- {group: lowercase, label: word, word: frank,  candidate: Frank Ostrowski, sentence: "to be frank the run looked bad"}
-- {group: lowercase, label: word, word: bill,   candidate: Bill Haverkamp,  sentence: "the bill for the cooling repair arrived"}
-- {group: lowercase, label: word, word: pat,    candidate: Pat Quiroga,     sentence: "a quick pat on the connector fixed it"}
-- {group: lowercase, label: word, word: mark,   candidate: Mark Ellis,      sentence: "mark the run bad"}
-- {group: lowercase, label: word, word: will,   candidate: Will Ames,       sentence: "the crate will come back tomorrow"}
-- {group: lowercase, label: word, word: rose,   candidate: Rose Albers,     sentence: "the rate rose after the fill"}
+# Lowercase single names that are also English words. The first five people are the ones
+# en_core_web_trf tags as NOUN, like the words.
+- {group: lowercase, split: tune, label: person, word: victor, candidate: Victor Knuteson, sentence: "victor checked the plots"}
+- {group: lowercase, split: held-out, label: person, word: grant, candidate: Grant Okafor, sentence: "grant will take the night shift"}
+- {group: lowercase, split: tune, label: person, word: dean, candidate: Dean Moreau, sentence: "ping dean about HV"}
+- {group: lowercase, split: held-out, label: person, word: hunter, candidate: Hunter Lind, sentence: "hunter reset the crate"}
+- {group: lowercase, split: tune, label: person, word: grant, candidate: Grant Okafor, sentence: "handed over to grant at 15:00"}
+- {group: lowercase, split: held-out, label: person, word: victor, candidate: Victor Knuteson, sentence: "asked victor to recheck the timing scan"}
+- {group: lowercase, split: tune, label: person, word: rose, candidate: Rose Albers, sentence: "rose says the laser run is fine"}
+- {group: lowercase, split: held-out, label: person, word: frank, candidate: Frank Ostrowski, sentence: "frank is on the HV channel now"}
+- {group: lowercase, split: tune, label: person, word: bill, candidate: Bill Haverkamp, sentence: "bill restarted the DAQ at 03:10"}
+- {group: lowercase, split: held-out, label: person, word: pat, candidate: Pat Quiroga, sentence: "told pat about the noisy tower"}
+- {group: lowercase, split: tune, label: person, word: gene, candidate: Gene Valdtsson, sentence: "gene will look at the pedestals tomorrow"}
+- {group: lowercase, split: held-out, label: person, word: dean, candidate: Dean Moreau, sentence: "per dean, the fill is lost"}
+- {group: lowercase, split: tune, label: person, word: hunter, candidate: Hunter Lind, sentence: "waiting for hunter to reply"}
+- {group: lowercase, split: tune, label: word, word: victor, candidate: Victor Knuteson, sentence: "the victor of the bet buys coffee"}
+- {group: lowercase, split: held-out, label: word, word: grant, candidate: Grant Okafor, sentence: "the grant pays for the new crate"}
+- {group: lowercase, split: tune, label: word, word: dean, candidate: Dean Moreau, sentence: "the dean of physics visited the control room"}
+- {group: lowercase, split: held-out, label: word, word: hunter, candidate: Hunter Lind, sentence: "this trigger is a hunter of rare events"}
+- {group: lowercase, split: tune, label: word, word: grant, candidate: Grant Okafor, sentence: "we grant the request for more beam time"}
+- {group: lowercase, split: held-out, label: word, word: rose, candidate: Rose Albers, sentence: "a rose on the desk from the visit"}
+- {group: lowercase, split: tune, label: word, word: frank, candidate: Frank Ostrowski, sentence: "to be frank the run looked bad"}
+- {group: lowercase, split: held-out, label: word, word: bill, candidate: Bill Haverkamp, sentence: "the bill for the cooling repair arrived"}
+- {group: lowercase, split: tune, label: word, word: pat, candidate: Pat Quiroga, sentence: "a quick pat on the connector fixed it"}
+- {group: lowercase, split: held-out, label: word, word: mark, candidate: Mark Ellis, sentence: "mark the run bad"}
+- {group: lowercase, split: tune, label: word, word: will, candidate: Will Ames, sentence: "the crate will come back tomorrow"}
+- {group: lowercase, split: held-out, label: word, word: rose, candidate: Rose Albers, sentence: "the rate rose after the fill"}
 
-# HB: the nickname of Hugo Brandt and the HCAL barrel. 9 people, 12 detector uses (Q51).
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB checked the plots."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "Asked HB again."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB is on the phone with the run coordinator."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "Handed over to HB at 07:00."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "Waiting for HB to confirm the fix."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB says the laser run is fine."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "Ping HB about the HV trip."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB will take the night shift."}
-- {group: hb, label: person, word: HB, candidate: Hugo Brandt, sentence: "Per HB, keep the run going."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "Hot towers in HB near ieta 15."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB timing looks shifted by 2 ns."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "The HB readout box HBP02 is noisy."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "Masked two channels in HB."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB and HE pedestals are stable."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB occupancy is low in the last run."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "Laser run for HB finished."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB minus side tripped at 04:12."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "Check the HB HV after the access."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "Noise in HB rose after the fill."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB gains updated in the conditions."}
-- {group: hb, label: word, word: HB, candidate: Hugo Brandt, sentence: "Reconfigured HB and HO."}
+# Step 25: more of the same.
+- {group: lowercase, split: held-out, label: person, word: grace, candidate: Grace Holloway, sentence: "grace finished the pedestal run"}
+- {group: lowercase, split: tune, label: person, word: hope, candidate: Hope Nakashima, sentence: "talked to hope about the trigger menu"}
+- {group: lowercase, split: held-out, label: person, word: frank, candidate: Frank Ostrowski, sentence: "frank says the cooling is back"}
+- {group: lowercase, split: tune, label: person, word: bill, candidate: Bill Haverkamp, sentence: "bill and the expert are in the cavern"}
+- {group: lowercase, split: held-out, label: person, word: pat, candidate: Pat Quiroga, sentence: "pat will check the laser at 06:00"}
+- {group: lowercase, split: tune, label: person, word: gene, candidate: Gene Valdtsson, sentence: "cc gene on the elog entry"}
+- {group: lowercase, split: held-out, label: person, word: rose, candidate: Rose Albers, sentence: "rose took over the DQM shift"}
+- {group: lowercase, split: tune, label: person, word: victor, candidate: Victor Knuteson, sentence: "victor, please look at ieta 15"}
+- {group: lowercase, split: held-out, label: person, word: dean, candidate: Dean Moreau, sentence: "dean called from the surface"}
+- {group: lowercase, split: tune, label: person, word: hunter, candidate: Hunter Lind, sentence: "left a note for hunter in the control room"}
+- {group: lowercase, split: held-out, label: person, word: grace, candidate: Grace Holloway, sentence: "grace says ok to restart"}
+- {group: lowercase, split: tune, label: person, word: hope, candidate: Hope Nakashima, sentence: "asked hope to sign the checklist"}
+- {group: lowercase, split: held-out, label: person, word: grant, candidate: Grant Okafor, sentence: "grant is on the phone with DCS"}
+- {group: lowercase, split: tune, label: word, word: grace, candidate: Grace Holloway, sentence: "a grace period of 10 minutes before the HV ramp"}
+- {group: lowercase, split: held-out, label: word, word: hope, candidate: Hope Nakashima, sentence: "we hope the beam comes back at 04:00"}
+- {group: lowercase, split: tune, label: word, word: hope, candidate: Hope Nakashima, sentence: "no hope of beam before noon"}
+- {group: lowercase, split: held-out, label: word, word: rose, candidate: Rose Albers, sentence: "the rate rose by 5 percent"}
+- {group: lowercase, split: tune, label: word, word: frank, candidate: Frank Ostrowski, sentence: "a frank talk with the run coordinator"}
+- {group: lowercase, split: held-out, label: word, word: bill, candidate: Bill Haverkamp, sentence: "check the bill of materials for the crate"}
+- {group: lowercase, split: tune, label: word, word: pat, candidate: Pat Quiroga, sentence: "pat the cable dry before plugging it in"}
+- {group: lowercase, split: held-out, label: word, word: victor, candidate: Victor Knuteson, sentence: "the victor was the new firmware"}
+- {group: lowercase, split: tune, label: word, word: dean, candidate: Dean Moreau, sentence: "a note from the office of the dean"}
+- {group: lowercase, split: held-out, label: word, word: grant, candidate: Grant Okafor, sentence: "a grant of 2 extra hours of beam"}
+- {group: lowercase, split: tune, label: word, word: hunter, candidate: Hunter Lind, sentence: "the hunter algorithm missed the hot tower"}
+- {group: lowercase, split: held-out, label: word, word: rose, candidate: Rose Albers, sentence: "pressure rose in the cooling loop"}
 
-# Will, Mark and Turner at a sentence start or alone (Q48): Will as the person in 7 positions,
-# Will as a modal, Mark the person and Mark the verb, Turner as a lone family name.
-- {group: will-mark-turner, label: person, word: Will, candidate: Will Ames, sentence: "Will checked the plots."}
-- {group: will-mark-turner, label: person, word: Will, candidate: Will Ames, sentence: "Will is looking at the HB timing."}
-- {group: will-mark-turner, label: person, word: Will, candidate: Will Ames, sentence: "Will: ok to restart."}
-- {group: will-mark-turner, label: person, word: Will, candidate: Will Ames, sentence: "Will reset the crate at 03:10."}
-- {group: will-mark-turner, label: person, word: Will, candidate: Will Ames, sentence: "Will says the fill is lost."}
-- {group: will-mark-turner, label: person, word: Will, candidate: Will Ames, sentence: "Will and Jane took the night shift."}
-- {group: will-mark-turner, label: person, word: WILL, candidate: Will Ames, sentence: "WILL called the run coordinator."}
-- {group: will-mark-turner, label: word, word: Will, candidate: Will Ames, sentence: "Will the crate come back tomorrow?"}
-- {group: will-mark-turner, label: word, word: Will, candidate: Will Ames, sentence: "Will we get beam tonight?"}
-- {group: will-mark-turner, label: word, word: Will, candidate: Will Ames, sentence: "Will the laser run finish in time?"}
-- {group: will-mark-turner, label: ambiguous, word: Will, candidate: Will Ames, sentence: "Will restart the run after the access."}
-- {group: will-mark-turner, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark checked."}
-- {group: will-mark-turner, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark: ok"}
-- {group: will-mark-turner, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark is on the phone with DCS."}
-- {group: will-mark-turner, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark the run bad."}
-- {group: will-mark-turner, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark the channel as dead in the DB."}
-- {group: will-mark-turner, label: word, word: Mark, candidate: Mark Ellis, sentence: "The tracker tripped. Mark the run bad."}
-- {group: will-mark-turner, label: person, word: Turner, candidate: Lena Turner, sentence: "Turner checked HBP02."}
-- {group: will-mark-turner, label: person, word: Turner, candidate: Lena Turner, sentence: "Asked Turner about the timing."}
+# HB: the nickname of Hugo Brandt and the HCAL barrel (Q51).
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB checked the plots."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "Asked HB again."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB is on the phone with the run coordinator."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "Handed over to HB at 07:00."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "Waiting for HB to confirm the fix."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB says the laser run is fine."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "Ping HB about the HV trip."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB will take the night shift."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "Per HB, keep the run going."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "Hot towers in HB near ieta 15."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB timing looks shifted by 2 ns."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "The HB readout box HBP02 is noisy."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "Masked two channels in HB."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB and HE pedestals are stable."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB occupancy is low in the last run."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "Laser run for HB finished."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB minus side tripped at 04:12."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "Check the HB HV after the access."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "Noise in HB rose after the fill."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB gains updated in the conditions."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "Reconfigured HB and HO."}
 
-# A common-word name before a number: the Pass 1 bug left from the walkthrough.
-- {group: mark-1-prototype, label: word, word: Mark, candidate: Mark Ellis, sentence: "Tested the Mark 1 prototype in the lab."}
+# Step 25: more of the same.
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB signed the checklist."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "Thanks HB for the quick fix."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB, can you check the laser?"}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "Called HB at 02:00, no answer."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB will be in the control room at 08:00."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB and the DQM shifter checked the plots."}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "As HB said, the noise is gone."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB: ok to restart"}
+- {group: hb, split: held-out, label: person, word: HB, candidate: Hugo Brandt, sentence: "Message from HB: the fill is lost."}
+- {group: hb, split: tune, label: person, word: HB, candidate: Hugo Brandt, sentence: "HB took over from the night shift."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB HV channel 3 tripped."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "Ramped HB to nominal."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB pedestal run taken."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB is in local run for the laser."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "Excluded HB from the global run."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB digis look fine."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "The HB plus side is back."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB and HO are masked in the trigger."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "Noise in the HB minus side again."}
+- {group: hb, split: held-out, label: word, word: HB, candidate: Hugo Brandt, sentence: "Swapped the HB readout card."}
+- {group: hb, split: tune, label: word, word: HB, candidate: Hugo Brandt, sentence: "HB calibration done before the fill."}
 
-# Two Victors in one text: the person, then a title that could be either.
-- {group: two-victors, label: person,    word: Victor, candidate: Victor Knuteson, sentence: "Victor checked the plots and the Victor of the bet buys coffee."}
-- {group: two-victors, label: ambiguous, word: Victor, candidate: Victor Knuteson, occurrence: 2, sentence: "Victor checked the plots and the Victor of the bet buys coffee."}
+# Will, Mark and Turner at a sentence start or alone (Q48): Will the person and the modal,
+# Mark the person and the verb, Turner as a lone family name.
+- {group: will-mark-turner, split: tune, label: person, word: Will, candidate: Will Ames, sentence: "Will checked the plots."}
+- {group: will-mark-turner, split: held-out, label: person, word: Will, candidate: Will Ames, sentence: "Will is looking at the HB timing."}
+- {group: will-mark-turner, split: tune, label: person, word: Will, candidate: Will Ames, sentence: "Will: ok to restart."}
+- {group: will-mark-turner, split: held-out, label: person, word: Will, candidate: Will Ames, sentence: "Will reset the crate at 03:10."}
+- {group: will-mark-turner, split: tune, label: person, word: Will, candidate: Will Ames, sentence: "Will says the fill is lost."}
+- {group: will-mark-turner, split: held-out, label: person, word: Will, candidate: Will Ames, sentence: "Will and Jane took the night shift."}
+- {group: will-mark-turner, split: tune, label: person, word: WILL, candidate: Will Ames, sentence: "WILL called the run coordinator."}
+- {group: will-mark-turner, split: tune, label: word, word: Will, candidate: Will Ames, sentence: "Will the crate come back tomorrow?"}
+- {group: will-mark-turner, split: held-out, label: word, word: Will, candidate: Will Ames, sentence: "Will we get beam tonight?"}
+- {group: will-mark-turner, split: tune, label: word, word: Will, candidate: Will Ames, sentence: "Will the laser run finish in time?"}
+- {group: will-mark-turner, split: tune, label: ambiguous, word: Will, candidate: Will Ames, sentence: "Will restart the run after the access."}
+- {group: will-mark-turner, split: held-out, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark checked."}
+- {group: will-mark-turner, split: tune, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark: ok"}
+- {group: will-mark-turner, split: held-out, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark is on the phone with DCS."}
+- {group: will-mark-turner, split: held-out, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark the run bad."}
+- {group: will-mark-turner, split: tune, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark the channel as dead in the DB."}
+- {group: will-mark-turner, split: held-out, label: word, word: Mark, candidate: Mark Ellis, sentence: "The tracker tripped. Mark the run bad."}
+- {group: will-mark-turner, split: tune, label: person, word: Turner, candidate: Lena Turner, sentence: "Turner checked HBP02."}
+- {group: will-mark-turner, split: held-out, label: person, word: Turner, candidate: Lena Turner, sentence: "Asked Turner about the timing."}
+
+# Step 25: more of the same.
+- {group: will-mark-turner, split: tune, label: person, word: Will, candidate: Will Ames, sentence: "Will, please check the laser."}
+- {group: will-mark-turner, split: held-out, label: person, word: Will, candidate: Will Ames, sentence: "Will will check the laser."}
+- {group: will-mark-turner, split: tune, label: word, word: will, candidate: Will Ames, sentence: "Will will check the laser."}
+- {group: will-mark-turner, split: tune, label: person, word: Will, candidate: Will Ames, sentence: "Will: done"}
+- {group: will-mark-turner, split: held-out, label: person, word: WILL, candidate: Will Ames, sentence: "WILL is on shift until 15:00."}
+- {group: will-mark-turner, split: tune, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark reset the crate."}
+- {group: will-mark-turner, split: held-out, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark says ok."}
+- {group: will-mark-turner, split: tune, label: person, word: MARK, candidate: Mark Ellis, sentence: "MARK called DCS."}
+- {group: will-mark-turner, split: held-out, label: person, word: Turner, candidate: Lena Turner, sentence: "Turner is on the phone."}
+- {group: will-mark-turner, split: tune, label: person, word: Turner, candidate: Lena Turner, sentence: "Turner: ok to restart."}
+- {group: will-mark-turner, split: held-out, label: person, word: Turner, candidate: Lena Turner, sentence: "Per Turner, the fill is lost."}
+- {group: will-mark-turner, split: held-out, label: word, word: Will, candidate: Will Ames, sentence: "Will this fix hold overnight?"}
+- {group: will-mark-turner, split: tune, label: word, word: Will, candidate: Will Ames, sentence: "Will we keep the run going?"}
+- {group: will-mark-turner, split: held-out, label: word, word: Will, candidate: Will Ames, sentence: "Will the beam come back before 06:00?"}
+- {group: will-mark-turner, split: tune, label: word, word: Will, candidate: Will Ames, sentence: "Will do."}
+- {group: will-mark-turner, split: held-out, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark the channel as noisy."}
+- {group: will-mark-turner, split: tune, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark both runs bad."}
+- {group: will-mark-turner, split: held-out, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark it in the elog."}
+- {group: will-mark-turner, split: held-out, label: ambiguous, word: Will, candidate: Will Ames, sentence: "Will check the HV after the fill."}
+
+# A common-word name before a number: a product, not the person. Since step 24 Pass 1 makes
+# it a word (Q60 b), so it reaches the referee only through another path.
+- {group: mark-1-prototype, split: tune, label: word, word: Mark, candidate: Mark Ellis, sentence: "Tested the Mark 1 prototype in the lab."}
+- {group: mark-1-prototype, split: held-out, label: word, word: Mark, candidate: Mark Ellis, sentence: "The Mark 2 crate arrived."}
+- {group: mark-1-prototype, split: tune, label: word, word: Mark, candidate: Mark Ellis, sentence: "Mark 1 boards are in the lab."}
+- {group: mark-1-prototype, split: held-out, label: word, word: Mark, candidate: Mark Ellis, sentence: "Moved the Mark 3 card to slot 4."}
+
+# The same name twice in one text: the person, then a title or word that could be either.
+- {group: two-victors, split: tune, label: person, word: Victor, candidate: Victor Knuteson, sentence: "Victor checked the plots and the Victor of the bet buys coffee."}
+- {group: two-victors, split: tune, label: ambiguous, word: Victor, candidate: Victor Knuteson, occurrence: 2, sentence: "Victor checked the plots and the Victor of the bet buys coffee."}
+- {group: two-victors, split: held-out, label: person, word: Victor, candidate: Victor Knuteson, sentence: "Victor said the victor of the bet buys coffee."}
+- {group: two-victors, split: tune, label: word, word: victor, candidate: Victor Knuteson, sentence: "Victor said the victor of the bet buys coffee."}
+- {group: two-victors, split: tune, label: person, word: Grant, candidate: Grant Okafor, sentence: "Grant checked that the grant covers the crate."}
+- {group: two-victors, split: held-out, label: word, word: grant, candidate: Grant Okafor, sentence: "Grant checked that the grant covers the crate."}
+
+# Step 24's name-words (name_words.txt) in lower case mid-sentence: since step 24 an
+# `ambiguous-word` hint that the referee decides (Q60 a). Names of 3 letters or fewer (max,
+# rob) are left out: Pass 1 matches them only as written, so lower case is never a hint.
+- {group: name-word, split: tune, label: person, word: june, candidate: June Takahara, sentence: "asked june about the HV map"}
+- {group: name-word, split: held-out, label: person, word: robin, candidate: Robin Esterhazy, sentence: "ping robin before the access"}
+- {group: name-word, split: tune, label: person, word: ginger, candidate: Ginger Okoro, sentence: "handed over to ginger at 23:00"}
+- {group: name-word, split: held-out, label: person, word: iris, candidate: Iris Delacroix, sentence: "told iris the fill is lost"}
+- {group: name-word, split: tune, label: person, word: reed, candidate: Reed Ashworth, sentence: "waiting for reed to call back"}
+- {group: name-word, split: held-out, label: person, word: holly, candidate: Holly Brennan, sentence: "per holly, keep the run going"}
+- {group: name-word, split: tune, label: person, word: mason, candidate: Mason Ilunga, sentence: "the expert and mason are in the cavern"}
+- {group: name-word, split: held-out, label: person, word: warren, candidate: Warren Kettering, sentence: "thanks warren for the quick fix"}
+- {group: name-word, split: tune, label: word, word: june, candidate: June Takahara, sentence: "the june technical stop starts tomorrow"}
+- {group: name-word, split: held-out, label: word, word: robin, candidate: Robin Esterhazy, sentence: "the crates are read out round robin"}
+- {group: name-word, split: tune, label: word, word: ginger, candidate: Ginger Okoro, sentence: "there is ginger tea in the control room kitchen"}
+- {group: name-word, split: held-out, label: word, word: iris, candidate: Iris Delacroix, sentence: "the iris of the laser box is stuck"}
+- {group: name-word, split: tune, label: word, word: reed, candidate: Reed Ashworth, sentence: "the reed relay in crate 3 failed"}
+- {group: name-word, split: held-out, label: word, word: holly, candidate: Holly Brennan, sentence: "a holly wreath on the control room door"}
+- {group: name-word, split: tune, label: word, word: mason, candidate: Mason Ilunga, sentence: "the mason fixed the wall near the rack"}
+- {group: name-word, split: held-out, label: word, word: warren, candidate: Warren Kettering, sentence: "a warren of cables behind the rack"}
+
+# Lower-case will and mark mid-sentence: since step 24 a referee call for every one, whenever
+# someone called Will or Mark is on shift. Mostly words.
+- {group: lower-will-mark, split: tune, label: person, word: will, candidate: Will Ames, sentence: "asked will about the plots"}
+- {group: lower-will-mark, split: held-out, label: person, word: will, candidate: Will Ames, sentence: "handed over to will at 07:00"}
+- {group: lower-will-mark, split: tune, label: person, word: mark, candidate: Mark Ellis, sentence: "ping mark about the HV trip"}
+- {group: lower-will-mark, split: held-out, label: person, word: mark, candidate: Mark Ellis, sentence: "told mark the fill is lost"}
+- {group: lower-will-mark, split: tune, label: person, word: will, candidate: Will Ames, sentence: "waiting for will to confirm"}
+- {group: lower-will-mark, split: held-out, label: person, word: mark, candidate: Mark Ellis, sentence: "thanks mark for the fix"}
+- {group: lower-will-mark, split: tune, label: word, word: will, candidate: Will Ames, sentence: "the laser will run at 04:00"}
+- {group: lower-will-mark, split: held-out, label: word, word: will, candidate: Will Ames, sentence: "we will restart after the access"}
+- {group: lower-will-mark, split: tune, label: word, word: mark, candidate: Mark Ellis, sentence: "please mark the run bad"}
+- {group: lower-will-mark, split: held-out, label: word, word: will, candidate: Will Ames, sentence: "the shift leader will call DCS"}
+- {group: lower-will-mark, split: tune, label: word, word: mark, candidate: Mark Ellis, sentence: "remember to mark the run bad"}
+- {group: lower-will-mark, split: held-out, label: word, word: mark, candidate: Mark Ellis, sentence: "the 2 ns mark on the timing plot"}
+- {group: lower-will-mark, split: tune, label: word, word: will, candidate: Will Ames, sentence: "HV will ramp after the fill"}
+- {group: lower-will-mark, split: held-out, label: word, word: will, candidate: Will Ames, sentence: "the fix will hold until the next fill"}
+
+# A hint next to a role token, a name Pass 1 replaced, with only white space between. A
+# replaced name of the same person is joined to it in Pass 1 (step 24); these are left: the
+# token is someone else, so the hint still reaches the referee.
+- {group: next-to-name, split: tune, label: person, word: Will, candidate: Will Ames, sentence: "Will [Shift leader] checked the plots."}
+- {group: next-to-name, split: held-out, label: person, word: Mark, candidate: Mark Ellis, sentence: "Mark [DQM shifter] is on the phone."}
+- {group: next-to-name, split: tune, label: person, word: dean, candidate: Dean Moreau, sentence: "cc [Shift leader] dean"}
+- {group: next-to-name, split: held-out, label: person, word: grant, candidate: Grant Okafor, sentence: "handed over to [Shift leader] grant at 07:00"}
+- {group: next-to-name, split: tune, label: person, word: WILL, candidate: Will Ames, sentence: "WILL [Technical shifter] called DCS."}
+- {group: next-to-name, split: held-out, label: person, word: victor, candidate: Victor Knuteson, sentence: "victor [DQM shifter] signed off the plots"}
+- {group: next-to-name, split: tune, label: word, word: will, candidate: Will Ames, sentence: "[Shift leader] will restart the run."}
+- {group: next-to-name, split: held-out, label: word, word: will, candidate: Will Ames, sentence: "[DQM shifter] will look at ieta 15."}
+- {group: next-to-name, split: tune, label: word, word: will, candidate: Will Ames, sentence: "[Technical shifter] will reset the crate."}
+- {group: next-to-name, split: held-out, label: word, word: will, candidate: Will Ames, sentence: "Laser run started; [Shift leader] will call when done."}
+- {group: next-to-name, split: tune, label: word, word: will, candidate: Will Ames, sentence: "[Shift leader] and [DQM shifter] will mark the run bad."}
+- {group: next-to-name, split: held-out, label: word, word: mark, candidate: Mark Ellis, sentence: "Run is bad, [DQM shifter] mark it."}

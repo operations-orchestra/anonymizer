@@ -131,7 +131,9 @@ Only synthetic `*.example.yaml` people files are accepted.
 ### The hint-referee probe
 
 To compare hint referees on the labelled synthetic set `tests/fixtures/hint_probe.example.yaml`
-(68 hints: lowercase names, `HB`, `Will`/`Mark`/`Turner`, `Mark 1 prototype`, two `Victor`s):
+(182 hints, a tune half and a held-out half: lowercase names, `HB`, `Will`/`Mark`/`Turner`,
+`Mark 1 prototype`, two names in one text, and the hint kinds new since step 24: lower-case
+name-words, lower-case `will`/`mark`, a hint next to another person's role token):
 
 ```bash
 # a local model, served on this machine only
@@ -141,15 +143,16 @@ pixi run python -m anonymizer.probe --misses \
     --referee tags:en_core_web_sm --referee llm:qwen3-8b=http://127.0.0.1:8080
 ```
 
-It prints, per referee and per group, the people caught, the words kept, the verdicts on
+It prints, per referee, per group and per half, the people caught, the words kept, the verdicts on
 ambiguous entries, errors and time per call; `--json FILE` keeps every verdict. Referees:
 `fixed:person`, `fixed:word`, `tags:<spaCy pipeline>`, `llm:<label>=<url>`. An LLM url must pass
 `check_endpoint`; from the Docker image, reach a server on the host with
 `--allow host.docker.internal` and `http://host.docker.internal:8080`.
 
-First results (3 December 2026, laptop): Qwen3-8B caught 35/35 people and kept 21/31 words,
-against 28/35 and 15/31 for `en_core_web_trf`; see the last slides in
-[`docs/slides.md`](docs/slides.md) and the probe record in `dev-log/anonymizer/2026-12-03-llm-probe.md`.
+Results (3 December 2026, laptop GPU, step 25 set): Qwen3-8B caught 88/90 people and kept 66/89
+words, against 77/90 and 52/89 for the `en_core_web_trf` tag referee; see the probe record in
+`dev-log/anonymizer/2026-12-03-llm-probe.md` (the slides in [`docs/slides.md`](docs/slides.md)
+still show the 68-hint set of step 19).
 
 ### The span-finder probe
 
