@@ -95,8 +95,8 @@ def test_the_tag_backend_loads_a_real_pipeline():
 # --- the LLM backend -----------------------------------------------------------------------
 
 class StubLlama:
-    """A stub ``llama-server`` on 127.0.0.1: answers each chat completion with ``answer`` and
-    keeps every request body."""
+    """A stub ``llama-server`` on 127.0.0.1: answers each chat completion with ``answer`` (or
+    ``answer(body)`` when it is callable) and keeps every request body."""
 
     def __init__(self, answer="person", status=200, health=200, fail_first=0, delay=0.0):
         self.answer, self.status, self.health, self.requests = answer, status, health, []
@@ -118,7 +118,8 @@ class StubLlama:
                 if stub.delay:
                     time.sleep(stub.delay)
                 failing = len(stub.requests) <= stub.fail_first
-                payload = json.dumps({"choices": [{"message": {"role": "assistant", "content": stub.answer}}]})
+                content = stub.answer(body) if callable(stub.answer) else stub.answer
+                payload = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]})
                 self.send_response(500 if failing else stub.status)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()

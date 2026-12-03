@@ -54,7 +54,7 @@ from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occu
 from anonymizer.model import Pass2Unavailable, SpacyModel, SpanModel, StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.referee import FixedReferee, HintReferee, TagReferee
-from anonymizer.setups import SETUPS, load_setup
+from anonymizer.setups import DEFAULT_LLM_URL, SETUPS, load_setup
 from anonymizer.shiftlist import ShiftList
 
 __all__ = ["DEFAULT_MODEL", "DEFAULT_SETUP", "MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "ToyReport", "apply_marks",
@@ -299,9 +299,13 @@ def main(argv: Optional[list[str]] = None) -> int:
                        help=f"Pass 2: a named finder and referee (default {DEFAULT_SETUP})")
     pass2.add_argument("--model",
                        help=f"Pass 2: one installed spaCy pipeline with its tag referee, or {STUB} for Pass 1 alone")
+    p.add_argument("--llm-url", default=DEFAULT_LLM_URL,
+                   help=f"llama-server for the qwen and combined setups (default {DEFAULT_LLM_URL})")
+    p.add_argument("--allow", action="append", default=[],
+                   help="extra host or network for --llm-url, e.g. host.docker.internal")
     args = p.parse_args(argv)
     if args.model is None:
-        s = load_setup(args.setup or DEFAULT_SETUP)
+        s = load_setup(args.setup or DEFAULT_SETUP, llm_url=args.llm_url, allow=args.allow)
         model, referee = s.model, s.referee
     else:
         model, referee = load_model(args.model), load_referee(None, args.model)
