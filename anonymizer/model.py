@@ -80,6 +80,11 @@ class SpacyModel:
             raise ModelLoadError(f"spaCy pipeline {model!r} did not load ({type(e).__name__}): "
                                  "Pass 2 cannot start") from e
 
+    @property
+    def nlp(self) -> Any:
+        """The loaded pipeline, so a tag referee can share it (``setups``) instead of loading it again."""
+        return self._nlp
+
     def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
         return [Span(e.start_char, e.end_char, e.text, "name", "model")
                 for e in self._nlp(text).ents if e.label_ == "PERSON" and e.text not in self.jargon]
