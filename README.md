@@ -10,16 +10,24 @@ before any hosted model sees the record, in two passes:
   their role: `Jane Doe` → `[HCAL DOC]`. Any e-mail address becomes `[email]` and any phone
   number `[phone]`. Uncertain hits, such as a name that is also a word at a sentence start,
   are left as hints for Pass 2.
-- **Pass 2 (spaCy named-entity recognition).** `anonymizer.model.SpacyModel` runs spaCy's
-  `en_core_web_sm` pipeline in this process on Pass 1's rewritten text only, never the original.
-  It returns PERSON entities as spans; the code writes the tokens. A person nobody declared
-  becomes `[person]`; a span over a Pass 1 hint takes that person's role. A pipeline that does
-  not load stops start-up, and a failure on one record holds that record back.
-- **Hint referee (probe only, not yet in the pipeline).** `anonymizer.referee` decides, for one
-  Pass 1 hint, whether it is the candidate person or an ordinary word. Backends: spaCy tags
-  (`TagReferee`), a local LLM behind `llama-server` (`LlamaReferee`, one question per hint,
-  temperature 0, answer forced to `person` or `word`), or a fixed policy (`FixedReferee`).
-  `python -m anonymizer.probe` compares them on a labelled synthetic set (below).
+- **Pass 2 (a span finder and a hint referee).** Both read Pass 1's rewritten text only, never
+  the original, and are chosen together as a **setup** (`anonymizer.setups`):
+  - The **span finder** (`anonymizer.model.SpanModel`) returns the names Pass 1 did not know, as
+    spans; the code writes the tokens. A person nobody declared becomes `[person]`; a span over a
+    Pass 1 hint takes that person's role. A span that is a `jargon.txt` term, holds a digit
+    (`Run 900015`, `ch13`) or is a detector name (`LV-HB-01`) is dropped.
+  - The **hint referee** (`anonymizer.referee`) decides every hint no finder span covers: the
+    candidate person (→ the role) or an ordinary word (kept). Backends: spaCy tags
+    (`TagReferee`), a local LLM behind `llama-server` (`LlamaReferee`: one question per hint,
+    temperature 0, answer forced to `person` or `word`, timeout, retry, start-up health check),
+    or a fixed policy (`FixedReferee`).
+  - The **`trf` setup**, the default: `SpacyModel("en_core_web_trf")`, run in this process, with
+    the tag referee. The **`qwen` setup** (Qwen3-8B finds names and referees hints) is being
+    built: its finder was probed in step 22 (`anonymizer.finder`, `python -m anonymizer.probe
+    --finder`) and becomes `LlamaSpanModel` in step 23, with a combined `trf` + Qwen finder.
+
+  A model that does not load stops start-up. A failure, a broken answer or a missed deadline
+  holds the record back.
 
 The author field is removed and its role kept as `author_role`. The slides in
 [`docs/slides.md`](docs/slides.md) walk through examples of both passes and the known failures.
@@ -53,7 +61,7 @@ every test.
 
 ```bash
 cd operations-orchestra/example-device
-pixi install                 # Python 3.11, pytest, PyYAML, rapidfuzz, spaCy + en_core_web_sm, from pixi.lock
+pixi install                 # Python 3.11, pytest, PyYAML, rapidfuzz, spaCy + en_core_web_sm/trf, CPU torch, from pixi.lock
 pixi run test-anon           # = pytest ../anonymizer/tests
 ```
 
@@ -64,6 +72,7 @@ cd operations-orchestra/anonymizer
 python3 -m venv ~/.venvs/orchestra
 ~/.venvs/orchestra/bin/pip install pytest pyyaml rapidfuzz "spacy>=3.7.6,<4"
 ~/.venvs/orchestra/bin/python -m spacy download en_core_web_sm
+~/.venvs/orchestra/bin/python -m spacy download en_core_web_trf   # the default Pass 2 pipeline; pulls torch
 PYTHONPATH=.:../example-device ~/.venvs/orchestra/bin/python -m pytest -q tests
 ```
 
@@ -75,8 +84,8 @@ docker build -f utils/Dockerfile -t operations-orchestra .
 docker run --rm operations-orchestra pytest -q ../anonymizer/tests
 ```
 
-Expected result: every test passes, and one is skipped (below). On 3 December 2026: 749 passed,
-1 skipped.
+Expected result: every test passes, and one is skipped (below). On 3 December 2026, in the
+`operations-orchestra:latest` image: 878 passed, 1 skipped; 879 passed with `--run-model`.
 
 ### Useful variations
 
@@ -84,16 +93,18 @@ Expected result: every test passes, and one is skipped (below). On 3 December 20
 |---|---|
 | `pytest tests/test_replace.py` | one file: Pass 1 and Pass 2 replacement, tokens, author |
 | `pytest tests/test_spacy_model.py` | the spaCy Pass 2: PERSON spans, jargon dropped, load failures, records held back |
-| `pytest tests/test_referee.py tests/test_probe.py` | the hint referees (LLM against a stub server on 127.0.0.1) and the probe |
+| `pytest tests/test_referee.py tests/test_referee_wiring.py tests/test_probe.py` | the hint referees (LLM against a stub server on 127.0.0.1), how Pass 2 uses them, and the probe |
+| `pytest tests/test_finder.py tests/test_span_probe.py tests/test_span_probe_set.py` | the LLM span finder's contract (stub server) and the finder probe |
+| `pytest tests/test_setups.py` | the named Pass 2 setups |
 | `pytest tests/test_matcher.py -k mark` | the tests whose names contain `mark` |
 | `pytest tests/test_replace.py -k "word_list or listing or product_name or left_to_pass_2"` | the five known Pass 1 limits left to Pass 2 (Mark, Victor, Will) |
 | `pytest -v` | one line per test, with its name |
 | `pytest --run-model` | also run the tests marked `model`, which run the real spaCy Pass 2 on whole texts |
 
 The `model` tests stay skipped unless you pass `--run-model`. They need no endpoint and no
-network: spaCy and `en_core_web_sm` run in-process. Raw text must never reach a hosted model
-(see `../CLAUDE.md`), so any Pass 2 model reached over the network must be **on this machine or
-a private network**: `anonymizer.model.check_endpoint` refuses every other host.
+network: spaCy runs in-process. Raw text must never reach a hosted model (see `../CLAUDE.md`),
+so any Pass 2 model reached over the network, such as `llama-server`, must be **on this machine
+or a private network**: `anonymizer.model.check_endpoint` refuses every other host.
 
 ### The toy experiment
 
@@ -111,7 +122,8 @@ It anonymizes every record, scores the audit sample (recall and over-redaction),
 miss and false positive by name. It also runs Pass 1 alone, so the report shows what Pass 2 adds:
 the names it caught, the false positives only it made and the hints it resolved.
 
-- `--model en_core_web_trf` uses another installed spaCy pipeline (not in the default image)
+- `--setup trf` (the default) runs the `trf` setup
+- `--model <spaCy pipeline>` uses one installed pipeline as the finder, with the tag referee
 - `--model stub` runs Pass 1 alone
 
 Only synthetic `*.example.yaml` people files are accepted.
@@ -138,3 +150,33 @@ ambiguous entries, errors and time per call; `--json FILE` keeps every verdict. 
 First results (3 December 2026, laptop): Qwen3-8B caught 35/35 people and kept 21/31 words,
 against 28/35 and 15/31 for `en_core_web_trf`; see the last slides in
 [`docs/slides.md`](docs/slides.md) and the probe record in `dev-log/anonymizer/2026-12-03-llm-probe.md`.
+
+### The span-finder probe
+
+To compare span finders on `tests/fixtures/span_probe.example.yaml` (60 texts as Pass 2 reads
+them, a tune half and a held-out half; lone family names, logins, nicknames, field values,
+lower-case and non-English names, and run numbers, detector names, jargon and product names):
+
+```bash
+pixi run python -m anonymizer.probe --misses \
+    --finder spacy:en_core_web_trf --finder llm:qwen3-8b=http://127.0.0.1:8080
+```
+
+It prints, per finder, per group and per half, the people caught, the words kept, other spans,
+names the model gave that the text does not hold, errors and time per record. Finders: `stub`,
+`spacy:<pipeline>`, `llm:<label>=<url>`. Results (3 December 2026, laptop): `en_core_web_trf`
+40/45 people and 43/45 words at 13 ms per record; Qwen3-8B 39/45 and 44/45 at 165 ms (GPU) and
+364 ms (CPU). They miss different people. Record: `dev-log/anonymizer/2026-12-03-llm-finder-probe.md`.
+
+### Re-scoring the slides' examples
+
+`docs/rescore_examples.py` runs every example row of [`docs/slides.md`](docs/slides.md) through
+Pass 1 alone, the `trf` setup, Qwen3-8B as finder and referee, and both finders together, and
+prints each output (the slides' marks are judged from them). It needs `llama-server`:
+
+```bash
+cd operations-orchestra/anonymizer
+PYTHONPATH=.:../example-device python docs/rescore_examples.py --llm http://127.0.0.1:8080
+```
+
+On 3 December 2026: `trf` 61/64 rows right, Qwen3-8B 57/64, both finders 58/64.
