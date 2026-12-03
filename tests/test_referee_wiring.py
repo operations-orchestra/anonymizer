@@ -242,3 +242,61 @@ def test_no_deadline_calls_the_client_directly(directory, shifts):
 
     Pass1Anonymizer(directory, shifts, Where(), FixedReferee("word"), pass2_deadline=None).anonymize(record("ok"))
     assert seen == [True]
+
+
+# --- box 6 (L6): a listed nickname that is jargon (HB) reaches the referee as a hint --------
+
+from pathlib import Path                                          # noqa: E402
+
+from anonymizer.people import Person                              # noqa: E402
+from anonymizer.shiftlist import Posting, Shift                   # noqa: E402
+
+HUGO = Person(id=22, familyname="Brandt", givenname="Hugo", nicknames=("HB",))
+HUGO_ROLE = "HCAL DOC"
+
+
+class OnePerson:
+    """A people directory holding Hugo Brandt only (synthetic)."""
+
+    def get(self, id):
+        if id != HUGO.id:
+            raise KeyError(id)
+        return HUGO
+
+    def ids(self):
+        return frozenset({HUGO.id})
+
+    def refresh(self):
+        pass
+
+
+@pytest.fixture
+def hugo_on_shift():
+    start, end = datetime(2040, 3, 1, 15, tzinfo=ZURICH), datetime(2040, 3, 1, 23, tzinfo=ZURICH)
+    shift = Shift(Path("hugo.example.yaml"), start, end, "Europe/Zurich", (Posting((HUGO_ROLE,), (HUGO.id,)),),
+                  int(start.timestamp()), int(end.timestamp()))
+    return OnePerson(), ShiftList([shift])
+
+
+class SentenceReferee:
+    """``person`` for the sentences in ``people``, ``word`` for any other; keeps what it was asked."""
+
+    def __init__(self, *people):
+        self.people, self.asked = people, []
+
+    def judge(self, text, hint, candidate):
+        self.asked.append((text, hint.text, candidate))
+        return "person" if text in self.people else "word"
+
+
+def test_hb_is_a_hint_the_referee_decides(hugo_on_shift):
+    people, shifts = hugo_on_shift
+    referee = SentenceReferee("Asked HB again.")
+    anon = Pass1Anonymizer(people, shifts, StubModel(), referee)      # the tracked word lists: HB is jargon
+    person = anon.anonymize(record("Asked HB again."))
+    barrel = anon.anonymize(record("HB turned off the HO."))
+    assert person.record.text == f"Asked [{HUGO_ROLE}] again."             # Hugo Brandt
+    assert barrel.record.text == "HB turned off the HO."                  # the HCAL barrel
+    assert referee.asked == [("Asked HB again.", "HB", "Hugo Brandt"), ("HB turned off the HO.", "HB", "Hugo Brandt")]
+    assert (person.replaced, person.found_by_model) == (1, 1)
+    assert (barrel.replaced, barrel.found_by_model) == (0, 0)
