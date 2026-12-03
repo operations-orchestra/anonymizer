@@ -3,14 +3,34 @@
 The probe set is a tracked, labelled, synthetic YAML file (``tests/fixtures/hint_probe.example.yaml``).
 Each entry is one Pass 1 hint in one sentence, its candidate person, and the label ``person``,
 ``word`` or ``ambiguous``. Ambiguous entries are run but not scored.
+
+Run it::
+
+    python -m anonymizer.probe --referee tags:en_core_web_sm --referee llm:qwen3-8b=http://127.0.0.1:8080
+
+Referees: ``fixed:person``, ``fixed:word``, ``tags:<spaCy pipeline>``, ``llm:<label>=<url>``. An LLM
+url must pass ``check_endpoint``; ``--allow`` adds a host, e.g. ``host.docker.internal`` when the
+probe runs in the container and ``llama-server`` on the host. The probe set is synthetic, so the
+report may print its sentences.
 """
 from __future__ import annotations
 
+import argparse
+import json
 import os
+import statistics
+import sys
+import time
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Optional, Sequence
 
 from ._yamlfile import DataFileError, YamlFile
+from .model import EndpointRefused
+from .referee import FixedReferee, HintReferee, LlamaReferee, TagReferee
 from .types import Span
+
+DEFAULT_SET = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "hint_probe.example.yaml"
 
 LABELS: frozenset[str] = frozenset({"person", "word", "ambiguous"})
 _REQUIRED = ("group", "sentence", "word", "candidate", "label")
@@ -66,3 +86,123 @@ def load_probe_set(path: os.PathLike | str) -> list[ProbeItem]:
         items.append(ProbeItem(entry["group"], entry["sentence"], entry["word"], entry["candidate"],
                                entry["label"], occurrence, hint))
     return items
+
+
+@dataclass(frozen=True)
+class Outcome:
+    item: ProbeItem
+    verdict: Optional[str]   # person, word, or None when the call failed
+    seconds: float
+    error: Optional[str]     # the exception's type name when the call failed
+
+
+def run_probe(referee: HintReferee, items: Iterable[ProbeItem]) -> list[Outcome]:
+    """Ask ``referee`` about every item, timing each call. A failing call is kept as an error."""
+    out: list[Outcome] = []
+    for i in items:
+        t0 = time.perf_counter()
+        try:
+            verdict, error = referee.judge(i.sentence, i.hint, i.candidate), None
+        except Exception as e:
+            verdict, error = None, type(e).__name__
+        out.append(Outcome(i, verdict, time.perf_counter() - t0, error))
+    return out
+
+
+def _score(outcomes: Sequence[Outcome]) -> dict:
+    ms = [o.seconds * 1000 for o in outcomes] or [0.0]
+    ambiguous: dict[str, int] = {}
+    for o in outcomes:
+        if o.item.label == "ambiguous" and o.verdict:
+            ambiguous[o.verdict] = ambiguous.get(o.verdict, 0) + 1
+    return {
+        "people": [sum(o.item.label == "person" and o.verdict == "person" for o in outcomes),
+                   sum(o.item.label == "person" for o in outcomes)],
+        "words": [sum(o.item.label == "word" and o.verdict == "word" for o in outcomes),
+                  sum(o.item.label == "word" for o in outcomes)],
+        "ambiguous": ambiguous,
+        "errors": sum(o.error is not None for o in outcomes),
+        "calls": len(outcomes),
+        "ms_mean": statistics.fmean(ms),
+        "ms_median": statistics.median(ms),
+        "ms_max": max(ms),
+    }
+
+
+def summarise(outcomes: Sequence[Outcome]) -> dict:
+    """Scores per group, in first-seen order, and over ``all``: ``people`` and ``words`` are
+    ``[right, total]``; ``ambiguous`` counts the verdicts on unscored items; time is per call."""
+    groups: dict[str, list[Outcome]] = {}
+    for o in outcomes:
+        groups.setdefault(o.item.group, []).append(o)
+    return {**{g: _score(os_) for g, os_ in groups.items()}, "all": _score(outcomes)}
+
+
+def parse_referee(spec: str, allow: Iterable[str] = ()) -> tuple[str, HintReferee]:
+    """``(name, referee)`` from a ``--referee`` spec; ``ValueError`` on a bad or refused spec."""
+    kind, _, arg = spec.partition(":")
+    if kind == "fixed" and arg:
+        return spec, FixedReferee(arg)
+    if kind == "tags" and arg:
+        return spec, TagReferee(arg)
+    if kind == "llm":
+        label, eq, url = arg.partition("=")
+        if not (label and eq and url):
+            raise ValueError(f"referee {spec!r}: give llm:<label>=<url>")
+        try:
+            return f"llm:{label}", LlamaReferee(url, allow, model=label)
+        except EndpointRefused as e:
+            raise ValueError(f"referee {spec!r}: {e}") from e
+    raise ValueError(f"referee {spec!r}: give fixed:person, fixed:word, tags:<pipeline> or llm:<label>=<url>")
+
+
+def _pair(p: list[int]) -> str:
+    return f"{p[0]}/{p[1]}" if p[1] else "-"
+
+
+def format_report(name: str, summary: dict) -> str:
+    lines = [f"== {name}", f"{'group':<18} {'people caught':>13} {'words kept':>11} {'ambiguous':>18} "
+             f"{'errors':>6} {'ms/call':>9} {'max ms':>8}"]
+    for g, s in summary.items():
+        amb = ", ".join(f"{k} {v}" for k, v in sorted(s["ambiguous"].items())) or "-"
+        lines.append(f"{g:<18} {_pair(s['people']):>13} {_pair(s['words']):>11} {amb:>18} "
+                     f"{s['errors']:>6} {s['ms_median']:>9.1f} {s['ms_max']:>8.1f}")
+    return "\n".join(lines)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m anonymizer.probe", description=__doc__.splitlines()[0])
+    ap.add_argument("--set", type=Path, default=DEFAULT_SET, help="the labelled probe set (YAML)")
+    ap.add_argument("--referee", action="append", required=True,
+                    help="fixed:person, fixed:word, tags:<spaCy pipeline> or llm:<label>=<url>; repeatable")
+    ap.add_argument("--allow", action="append", default=[], help="extra host or network for an llm url")
+    ap.add_argument("--json", type=Path, help="also write every verdict and the summaries here")
+    ap.add_argument("--misses", action="store_true", help="print each wrong or failed verdict")
+    args = ap.parse_args(argv)
+    items = load_probe_set(args.set)
+    report: dict = {}
+    for spec in args.referee:
+        try:
+            name, referee = parse_referee(spec, args.allow)
+        except ValueError as e:
+            ap.error(str(e))
+        outcomes = run_probe(referee, items)
+        summary = summarise(outcomes)
+        print(format_report(name, summary))
+        if args.misses:
+            for o in outcomes:
+                if o.error or (o.item.label != "ambiguous" and o.verdict != o.item.label):
+                    print(f"   miss [{o.item.group}] {o.item.label} -> {o.verdict or o.error}: "
+                          f"{o.item.sentence!r} ({o.item.word}, occurrence {o.item.occurrence})")
+        print()
+        report[name] = {"summary": summary, "items": [
+            {"group": o.item.group, "sentence": o.item.sentence, "word": o.item.word,
+             "occurrence": o.item.occurrence, "label": o.item.label, "verdict": o.verdict,
+             "error": o.error, "ms": o.seconds * 1000} for o in outcomes]}
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
