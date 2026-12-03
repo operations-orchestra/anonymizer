@@ -174,9 +174,9 @@ def test_the_report_shows_what_the_model_catches_that_pass1_missed(toy_set, peop
 
 
 def test_the_report_shows_the_model_false_positives(toy_set, people):
-    r = toy.report(toy_set, *people, model=_Finds("HBP02"))
-    assert r.model_false_positives == (("elog", "1", "HBP02"),)
-    assert r.false_positives == (("elog", "1", "HBP02"), ("elog", "4", "Li Hua Yu"))
+    r = toy.report(toy_set, *people, model=_Finds("Called"))   # a word; HBP02 holds a digit and is dropped since step 21
+    assert r.model_false_positives == (("elog", "1", "Called"),)
+    assert r.false_positives == (("elog", "1", "Called"), ("elog", "4", "Li Hua Yu"))
     assert r.pass1_false_positives == (("elog", "4", "Li Hua Yu"),)
 
 
@@ -191,17 +191,17 @@ def test_the_model_is_a_spacy_pipeline_by_name(toy_set, people):
         toy.report(toy_set, *people, model="no_such_pipeline")
 
 
-def test_the_default_model_is_en_core_web_sm(toy_set, people, capsys):
+def test_the_default_is_the_trf_setup(toy_set, people, capsys):
     toy.main([str(toy_set), "--people", str(people[0])])
     out = capsys.readouterr().out
-    assert "Pass 1 + en_core_web_sm on 4 records" in out
+    assert "Pass 1 + en_core_web_trf on 4 records" in out
     assert "Pass 1 alone: 2 of 4 marked occurrences missed, 1 false positives, 1 unresolved hints" in out
 
 
 def test_the_report_lists_what_the_model_adds(toy_set, people):
-    text = str(toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "HBP02")))
+    text = str(toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "Called")))
     assert "caught by the model: elog 3: 'Pieter van der Berg'" in text
-    assert "model false positive: elog 1: 'HBP02'" in text
+    assert "model false positive: elog 1: 'Called'" in text
 
 
 # --- step 20, box 1: the hint referee is a setting next to the model ---
@@ -222,3 +222,24 @@ def test_the_referee_is_a_setting_of_the_toy_experiment(toy_set, people):
     assert (score.marked, score.covered) == (4, 3)
 
 
+
+
+# --- step 21, box 3: named setups; python -m anonymizer.toy --setup (Q53) ---
+
+def test_the_toy_runs_a_named_setup(toy_set, people, capsys):
+    assert toy.main([str(toy_set), "--people", str(people[0]), "--setup", "trf"]) == 0
+    assert "Pass 1 + en_core_web_trf on 4 records" in capsys.readouterr().out
+
+
+def test_a_setup_and_a_model_are_not_both_given(toy_set, people):
+    with pytest.raises(SystemExit):
+        toy.main([str(toy_set), "--people", str(people[0]), "--setup", "trf", "--model", "stub"])
+
+
+def test_an_unknown_setup_is_refused_by_the_toy(toy_set, people):
+    with pytest.raises(SystemExit):
+        toy.main([str(toy_set), "--people", str(people[0]), "--setup", "qwen"])
+
+
+def test_the_default_model_of_the_toy_is_the_transformer_pipeline():
+    assert toy.DEFAULT_MODEL == "en_core_web_trf"

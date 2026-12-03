@@ -23,15 +23,15 @@ It also runs Pass 1 alone, so it can say what Pass 2 adds: the marked occurrence
 and the model caught, the false positives only the model made, and the hints it resolved (step 17).
 The toy set is synthetic, so the names may be printed.
 
-Pass 2 is a setting (``model``, ``--model``): the name of an installed spaCy pipeline, default
-``en_core_web_sm`` (Q40), or ``stub`` for Pass 1 alone; ``run`` and ``report`` also take any
-``SpanModel``. The experiment also runs ``en_core_web_trf``, which the default image leaves out.
-The hint referee is a setting too (``referee``): by default the tag referee on the same spaCy
+Pass 2 is a named setup (``--setup``, ``anonymizer.setups``), default ``trf``: ``en_core_web_trf``
+with the tag referee on the same pipeline (Q53). ``--model`` instead names a single spaCy pipeline
+(e.g. ``en_core_web_sm``, Q40) or ``stub`` for Pass 1 alone; ``run`` and ``report`` take a pipeline
+name (default ``en_core_web_trf``) or any ``SpanModel``. The hint referee is a setting too (``referee``): by default the tag referee on the same spaCy
 pipeline (Q48, Q56), and the fixed ``word`` policy with ``stub`` or a ``SpanModel`` given as is,
 so Pass 1 alone leaves its hints as before. Pass 1 alone always uses the ``word`` policy.
 
     python -m anonymizer.toy OUT --people people.example.yaml [--overlay people.overlay.example.yaml]
-                             [--model en_core_web_trf]
+                             [--setup trf | --model en_core_web_sm]
 
 Only synthetic ``*.example.yaml`` people files are accepted.
 """
@@ -54,9 +54,10 @@ from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occu
 from anonymizer.model import Pass2Unavailable, SpacyModel, SpanModel, StubModel
 from anonymizer.people import YamlPeopleDirectory
 from anonymizer.referee import FixedReferee, HintReferee, TagReferee
+from anonymizer.setups import SETUPS, load_setup
 from anonymizer.shiftlist import ShiftList
 
-__all__ = ["DEFAULT_MODEL", "MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "ToyReport", "apply_marks",
+__all__ = ["DEFAULT_MODEL", "DEFAULT_SETUP", "MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "ToyReport", "apply_marks",
            "load_records", "load_model", "load_referee", "main", "report", "run"]
 
 RECORDS_FILE = "source/raw_text/records.jsonl"
@@ -64,7 +65,8 @@ SHIFTLIST_DIR = "source/shiftlist.example"
 ONCALL_DIR = "source/oncall.example"
 EXAMPLE_ONCALL = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "oncall.example"
 MARKS_FILE = "marks.jsonl"
-DEFAULT_MODEL = "en_core_web_sm"
+DEFAULT_MODEL = "en_core_web_trf"
+DEFAULT_SETUP = "trf"
 STUB = "stub"
 
 Model = Union[str, SpanModel]
@@ -292,11 +294,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--hint-cap", type=int, default=50)
     p.add_argument("--force", action="store_true", help="replace an earlier audit sample of this set")
-    p.add_argument("--model", default=DEFAULT_MODEL,
-                   help=f"Pass 2: an installed spaCy pipeline, or {STUB} for Pass 1 alone (default {DEFAULT_MODEL})")
+    pass2 = p.add_mutually_exclusive_group()
+    pass2.add_argument("--setup", choices=SETUPS,
+                       help=f"Pass 2: a named finder and referee (default {DEFAULT_SETUP})")
+    pass2.add_argument("--model",
+                       help=f"Pass 2: one installed spaCy pipeline with its tag referee, or {STUB} for Pass 1 alone")
     args = p.parse_args(argv)
-    model = load_model(args.model)
-    referee = load_referee(None, args.model)
+    if args.model is None:
+        s = load_setup(args.setup or DEFAULT_SETUP)
+        model, referee = s.model, s.referee
+    else:
+        model, referee = load_model(args.model), load_referee(None, args.model)
     s = run(args.toy_set, args.people, args.overlay, n=args.n, seed=args.seed, hint_cap=args.hint_cap,
             force=args.force, model=model, referee=referee)
     print(s)

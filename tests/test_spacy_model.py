@@ -22,20 +22,43 @@ def test_spacy_and_the_small_english_pipeline_are_installed():
     assert importlib.util.find_spec("en_core_web_sm") is not None
 
 
+# --- step 21, box 2: en_core_web_trf and a CPU torch are in the environment and the image (Q53) ---
+
+def test_the_transformer_pipeline_and_a_cpu_torch_are_installed():
+    assert importlib.util.find_spec("en_core_web_trf") is not None
+    import torch
+    assert not torch.cuda.is_available()
+
+
+def test_the_transformer_pipeline_loads_and_finds_a_name():
+    trf = SpacyModel("en_core_web_trf")
+    text = "The shifter called Bartholomew Quince about the trip."
+    assert [s.text for s in trf.find(text, ())] == ["Bartholomew Quince"]
+
+
 # --- box 2: SpacyModel(model="en_core_web_sm"), a SpanModel, loaded once when built (Q40, Q41) ---
 
 @pytest.fixture(scope="module")
 def sm():
-    """The default pipeline, loaded once for this file."""
-    return SpacyModel()
+    """The small pipeline, loaded once for this file: these tests pin its tags (the default is trf since step 21)."""
+    return SpacyModel("en_core_web_sm")
 
 
 def test_spacy_model_is_a_span_model(sm):
     assert isinstance(sm, SpanModel)
 
 
-def test_the_default_pipeline_is_en_core_web_sm(sm):
+def test_the_small_pipeline_is_a_setting(sm):
     assert sm.model == "en_core_web_sm"
+
+
+# --- step 21, box 1: SpacyModel defaults to en_core_web_trf; en_core_web_sm stays a setting (Q53) ---
+
+def test_the_default_pipeline_is_en_core_web_trf():
+    import inspect
+    from anonymizer.model import DEFAULT_PIPELINE
+    assert DEFAULT_PIPELINE == "en_core_web_trf"
+    assert inspect.signature(SpacyModel).parameters["model"].default == DEFAULT_PIPELINE
 
 
 def test_the_pipeline_is_loaded_once_when_built(monkeypatch):
@@ -43,7 +66,7 @@ def test_the_pipeline_is_loaded_once_when_built(monkeypatch):
     calls = []
     real = spacy.load
     monkeypatch.setattr(spacy, "load", lambda name, **kw: calls.append(name) or real(name, **kw))
-    model = SpacyModel()
+    model = SpacyModel("en_core_web_sm")
     model.find("Bartholomew Quince restarted the run.", ())
     model.find("The shifter called Sienna Varga.", ())
     assert calls == ["en_core_web_sm"]
@@ -161,7 +184,7 @@ class _FailsOn:
 
 
 def test_an_exception_on_one_record_holds_that_record_back(directory, shifts):
-    model = SpacyModel()
+    model = SpacyModel("en_core_web_sm")
     model._nlp = _FailsOn(model._nlp, "Quince")
     anon = Pass1Anonymizer(directory, shifts, model=model, referee=KEEP)
     assert anon.anonymize(record("Sienna Varga restarted the run.")).record.text == "[person] restarted the run."

@@ -7,6 +7,7 @@ replacement (``replace.pass2``).
 from __future__ import annotations
 
 import ipaddress
+import re
 import threading
 from typing import Any, Callable, Iterable, Optional, Protocol, Sequence, Union, runtime_checkable
 from urllib.parse import urlsplit
@@ -19,6 +20,9 @@ Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
 # Private networks accepted without an allowlist: RFC 1918. Loopback is checked separately.
 RFC1918: tuple[Network, ...] = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 LOCAL_NAMES = frozenset({"localhost"})
+
+# The default spaCy pipeline of Pass 2 (Q53, superseding Q40's en_core_web_sm, which stays a setting).
+DEFAULT_PIPELINE = "en_core_web_trf"
 
 
 class Pass2Unavailable(RuntimeError):
@@ -61,12 +65,13 @@ class SpacyModel:
     entity types are left alone. A PERSON span whose text is a ``jargon.txt`` entry, compared as
     written (case-sensitive), is dropped (Q39).
 
-    ``model`` is the name of an installed spaCy pipeline (Q40). It is loaded once, here, in this
+    ``model`` is the name of an installed spaCy pipeline, default ``en_core_web_trf`` (Q53);
+    ``en_core_web_sm`` stays a setting (Q40). It is loaded once, here, in this
     process: nothing is sent anywhere, so no endpoint check is needed. A pipeline that does not
     load raises ``ModelLoadError`` (Q41).
     """
 
-    def __init__(self, model: str = "en_core_web_sm", jargon: Optional[Iterable[str]] = None):
+    def __init__(self, model: str = DEFAULT_PIPELINE, jargon: Optional[Iterable[str]] = None):
         self.model = model
         self.jargon = jargon_terms() if jargon is None else frozenset(jargon)
         try:
@@ -75,6 +80,11 @@ class SpacyModel:
         except Exception as e:
             raise ModelLoadError(f"spaCy pipeline {model!r} did not load ({type(e).__name__}): "
                                  "Pass 2 cannot start") from e
+
+    @property
+    def nlp(self) -> Any:
+        """The loaded pipeline, so a tag referee can share it (``setups``) instead of loading it again."""
+        return self._nlp
 
     def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
         return [Span(e.start_char, e.end_char, e.text, "name", "model")
@@ -172,12 +182,26 @@ def call_with_deadline(fn: Callable[[], Any], deadline: Optional[float]) -> Any:
     return box["value"]
 
 
+# A detector or channel name (LV-HB, HB_P): all-caps segments of at most 4 characters joined by
+# - _ or /. A longer segment (MARIE-CLAIRE) and a single word (HB) do not match.
+DETECTOR_NAME = re.compile(r"[A-Z0-9]{1,4}(?:[-_/][A-Z0-9]{1,4})+")
+
+
+def not_a_name(span: Span) -> bool:
+    """A finder span that holds a digit (Run 900015, ch13, LV-HB-01, Mark 1) or is a detector name.
+
+    No person's name holds a digit, so such a span is a run, fill, channel or product number,
+    whatever the finder says. Applied to every finder in ``run_pass2``, next to the jargon filter (Q39).
+    """
+    return any(c.isdigit() for c in span.text) or DETECTOR_NAME.fullmatch(span.text) is not None
+
+
 def run_pass2(model: SpanModel, result: Pass1Result, deadline: Optional[float] = None) -> tuple[Span, ...]:
     """Ask ``model`` for spans in ``result.text``; raise ``Pass2Unavailable`` on any failure.
 
     A failure is any exception from the model (its own timeouts included), no answer within
     ``deadline`` seconds (``call_with_deadline``; ``None`` waits for ever), or output that is
-    not a list of spans that fit ``result.text``.
+    not a list of spans that fit ``result.text``. Spans that are ``not_a_name`` are then dropped.
     """
     try:
         spans = call_with_deadline(lambda: model.find(result.text, result.hints), deadline)
@@ -191,4 +215,4 @@ def run_pass2(model: SpanModel, result: Pass1Result, deadline: Optional[float] =
         if result.text[s.start:s.end] != s.text:
             raise Pass2Unavailable(f"Pass 2 returned a span at [{s.start}, {s.end}) that does not fit the "
                                    "text it read; record held back")
-    return tuple(spans)
+    return tuple(s for s in spans if not not_a_name(s))

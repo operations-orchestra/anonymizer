@@ -372,3 +372,22 @@ def test_the_counters_over_text_and_fields(directory, shifts):
     assert a.record.text == "[DQM shifter] paged. Mark the run bad."
     assert a.record.fields == {"a": "[Shift leader]: ok"}
     assert (a.replaced, a.removed, a.found_by_model, t.unresolved_hints) == (2, 0, 1, 1)
+
+
+# --- step 21, box 4: the anonymizer leaves a run number or channel a finder tagged as a person ---
+
+class _Finds:
+    def __init__(self, *names):
+        self.names = names
+
+    def find(self, text, hints):
+        return [Span(text.index(n), text.index(n) + len(n), n, "name", "model") for n in self.names if n in text]
+
+
+def test_a_run_number_a_finder_tags_is_left_and_not_counted(directory, shifts):
+    text = "Run 900015 ended; masked ch13 on LV-HB-01."
+    anon = Pass1Anonymizer(directory, shifts, model=_Finds("Run 900015", "ch13", "LV-HB-01"),
+                           referee=FixedReferee("word"))
+    a = anon.anonymize(record(text, t=MORNING))
+    assert a.record.text == text
+    assert (a.removed, a.found_by_model) == (0, 0)

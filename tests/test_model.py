@@ -245,3 +245,42 @@ def test_the_model_finds_a_name_pass1_missed(span_model):
     found = {s.text for s in spans}
     assert "Bartholomew Quince" in found or {"Bartholomew", "Quince"} <= found
     assert not any(s.text in ("HBP02", "[HCAL DOC]") for s in spans)
+
+
+# --- step 21, box 4: a finder span that holds a digit or is a detector name is dropped, for every finder ---
+
+def _found(text: str, *names: str) -> list[Span]:
+    return [Span(text.index(n), text.index(n) + len(n), n, "name", "model") for n in names]
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Run 900015 ended early.", "Run 900015"),
+    ("Masked ch12 and ch13.", "ch13"),
+    ("Power cycled LV-HB-01.", "LV-HB-01"),
+    ("Checked LV-HB again.", "LV-HB"),
+    ("HB_P cratefault.", "HB_P"),
+    ("Mark 1 prototype is back.", "Mark 1"),
+])
+def test_a_finder_span_with_a_digit_or_a_detector_name_is_dropped(text, name):
+    assert run_pass2(Returns(_found(text, name)), Pass1Result(text, (), ())) == ()
+
+
+@pytest.mark.parametrize("text, name", [
+    ("Called Sienna Varga.", "Sienna Varga"),
+    ("Called Jean-Pierre Duval.", "Jean-Pierre Duval"),
+    ("MARIE-CLAIRE checked it.", "MARIE-CLAIRE"),      # an all-caps hyphenated name: segments longer than 4
+    ("Asked HB again.", "HB"),                          # a single all-caps word is no detector-name pattern
+])
+def test_a_name_is_kept(text, name):
+    assert [s.text for s in run_pass2(Returns(_found(text, name)), Pass1Result(text, (), ()))] == [name]
+
+
+def test_only_the_offending_spans_are_dropped():
+    text = "Sienna Varga masked ch13."
+    assert [s.text for s in run_pass2(Returns(_found(text, "Sienna Varga", "ch13")), Pass1Result(text, (), ()))] \
+        == ["Sienna Varga"]
+
+
+def test_the_contract_is_checked_before_the_filter():
+    with pytest.raises(Pass2Unavailable):
+        run_pass2(Returns([Span(0, 3, "ch9", "name", "model")]), Pass1Result("Run 4 ok.", (), ()))
