@@ -300,3 +300,75 @@ def test_hb_is_a_hint_the_referee_decides(hugo_on_shift):
     assert referee.asked == [("Asked HB again.", "HB", "Hugo Brandt"), ("HB turned off the HO.", "HB", "Hugo Brandt")]
     assert (person.replaced, person.found_by_model) == (1, 1)
     assert (barrel.replaced, barrel.found_by_model) == (0, 0)
+
+
+# --- box 7: the rest of the step's tests: a finder-confirmed hint, a slow LlamaReferee, counters
+
+import socket                                                     # noqa: E402
+
+from anonymizer.referee import LlamaReferee                       # noqa: E402
+
+
+class FindsMark:
+    def find(self, text, hints):
+        i = text.find("Mark")
+        return [Span(i, i + 4, "Mark", "name", "model")] if i >= 0 else []
+
+
+def test_a_hint_under_a_finder_span_is_never_sent_to_the_referee(directory, shifts):
+    referee = SpyReferee("word")
+    a = Pass1Anonymizer(directory, shifts, FindsMark(), referee).anonymize(record(MARK_HINT))
+    assert a.record.text == "The tracker tripped. [Shift leader] the run bad."   # Q37, as before
+    assert referee.asked == []
+
+
+@pytest.fixture
+def silent_server():
+    """A TCP port on 127.0.0.1 that accepts connections and never answers."""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    s.listen(8)
+    yield f"http://127.0.0.1:{s.getsockname()[1]}"
+    s.close()
+
+
+def test_a_slow_llama_referee_holds_the_record_back(directory, shifts, silent_server):
+    referee = LlamaReferee(silent_server, timeout=0.2, check=False)
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), referee)
+    t0 = time.monotonic()
+    with pytest.raises(Pass2Unavailable):
+        anon.anonymize(record(MARK_HINT))
+    assert time.monotonic() - t0 < 2                                     # two 0.2 s attempts
+
+
+def test_an_unreachable_llama_referee_holds_the_record_back(directory, shifts):
+    anon = Pass1Anonymizer(directory, shifts, StubModel(), LlamaReferee("http://127.0.0.1:9", timeout=0.5, check=False))
+    with pytest.raises(Pass2Unavailable):
+        anon.anonymize(record(MARK_HINT))
+
+
+def test_the_counters_when_the_referee_says_person(directory, shifts):
+    t = Pass1Anonymizer(directory, shifts, StubModel(), FixedReferee("person")).trace(record(MARK_HINT))
+    a = t.anonymized
+    assert (a.replaced, a.removed, a.found_by_model, t.unresolved_hints) == (1, 0, 1, 0)
+    assert t.replaced == ((21, 25),)                                     # "Mark" in the raw text
+
+
+def test_the_counters_when_the_referee_says_word(directory, shifts):
+    t = Pass1Anonymizer(directory, shifts, StubModel(), FixedReferee("word")).trace(record(MARK_HINT))
+    a = t.anonymized
+    assert (a.replaced, a.removed, a.found_by_model, t.unresolved_hints) == (0, 0, 0, 1)
+    assert t.replaced == ()
+
+
+def test_the_counters_over_text_and_fields(directory, shifts):
+    class ByText:
+        def judge(self, text, hint, candidate):
+            return "person" if text.startswith("Mark:") else "word"
+
+    text = "Mohammad paged. Mark the run bad."
+    t = Pass1Anonymizer(directory, shifts, StubModel(), ByText()).trace(record(text, fields={"a": "Mark: ok"}))
+    a = t.anonymized
+    assert a.record.text == "[DQM shifter] paged. Mark the run bad."
+    assert a.record.fields == {"a": "[Shift leader]: ok"}
+    assert (a.replaced, a.removed, a.found_by_model, t.unresolved_hints) == (2, 0, 1, 1)
