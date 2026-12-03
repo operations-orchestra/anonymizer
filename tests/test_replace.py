@@ -268,7 +268,7 @@ def test_to_original_maps_around_and_over_tokens(on_shift):
 # --- known Pass 1 limits: given names that are also English words (to address in Pass 2) ----
 # These pin today's Pass 1 behaviour, wrong parts included, so a change to it is seen. The word
 # list is passed in, as elsewhere here: "mark"/"marked" and "will"/"willed" are in it, "victor"
-# is not (as in the tracked common_en.txt today).
+# is not (the tracked lists hold it in name_words.txt since step 24; see the slides' rows below).
 
 MARK_I = Person(id=61, familyname="Illaria", givenname="Mark")
 VICTOR = Person(id=62, familyname="Knuteson", givenname="Victor")
@@ -335,6 +335,48 @@ def test_token_stretches_index_the_rewritten_text(on_shift):
     r = run(text, on_shift)
     stretches = token_stretches(pass1_edits(text, r.replaced, ROLES))
     assert [r.text[a:b] for a, b in stretches] == ["[HCAL DOC]'s", "[DQM shifter]"]
+
+
+# --- step 24: the slides' rows, with the tracked word lists (Q60) -----------------------------
+# ``words=None`` uses the tracked lists, so "victor" comes from name_words.txt. Pass 2 runs with
+# no finder spans and a stub referee that reads the word before the hint: after "the", a word.
+
+def _by_article(r):
+    def judge(hint):
+        return "word" if r.text[:hint.start].rstrip().lower().endswith("the") else "person"
+    return judge
+
+
+def both_passes(person, text):
+    r = alone(person, text, None)
+    out, _ = pass2(r, [], {person.id: ("Shift leader",)}, judge=_by_article(r))
+    return r, out
+
+
+@pytest.mark.parametrize("person, text, hinted, final", [
+    (MARK_I, "Mark marked the Mark 1 prototype",
+     ["Mark"], "[Shift leader] marked the Mark 1 prototype"),
+    (VICTOR, "Victor tested two cases, the victor was Case A",
+     ["Victor", "victor"], "[Shift leader] tested two cases, the victor was Case A"),
+    (VICTOR, "Victor tested two cases. Victor was Case A",       # the second one is ambiguous (Q60 c)
+     ["Victor", "Victor"], "[Shift leader] tested two cases. [Shift leader] was Case A"),
+    (VICTOR, "The run was bad, so we asked victor about it.",
+     ["victor"], "The run was bad, so we asked [Shift leader] about it."),
+    (VICTOR, "Ana was the victor of the bet.",
+     ["victor"], "Ana was the victor of the bet."),
+])
+def test_the_slides_rows_with_the_tracked_lists(person, text, hinted, final):
+    r, out = both_passes(person, text)
+    assert r.text == text and r.replaced == ()
+    assert [h.text for h in r.hints] == hinted
+    assert out == final
+
+
+def test_mark_elils_is_replaced_whole_by_pass_1_with_the_tracked_lists():
+    mark_ellis = Person(id=64, familyname="Ellis", givenname="Mark")
+    r, out = both_passes(mark_ellis, "Mark Elils confirmed.")
+    assert r.text == out == "[Shift leader] confirmed."
+    assert r.hints == ()
 
 
 def run_with_tokens(text, vs, roles=ROLES):
