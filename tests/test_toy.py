@@ -202,3 +202,14 @@ def test_the_report_lists_what_the_model_adds(toy_set, people):
     text = str(toy.report(toy_set, *people, model=_Finds("Pieter van der Berg", "HBP02")))
     assert "caught by the model: elog 3: 'Pieter van der Berg'" in text
     assert "model false positive: elog 1: 'HBP02'" in text
+
+
+# --- step 20, box 1: the hint referee is a setting next to the model ---
+
+@pytest.mark.parametrize("model, referee", [("stub", "FixedReferee"), ("en_core_web_sm", "TagReferee")])
+def test_the_default_referee_follows_the_model(model, referee):
+    from anonymizer.referee import FixedReferee
+    r = toy.load_referee(None, model)
+    assert type(r).__name__ == referee
+    if isinstance(r, FixedReferee):
+        assert r.verdict == "word"                          # Pass 1 alone leaves its hints

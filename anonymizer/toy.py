@@ -26,6 +26,9 @@ The toy set is synthetic, so the names may be printed.
 Pass 2 is a setting (``model``, ``--model``): the name of an installed spaCy pipeline, default
 ``en_core_web_sm`` (Q40), or ``stub`` for Pass 1 alone; ``run`` and ``report`` also take any
 ``SpanModel``. The experiment also runs ``en_core_web_trf``, which the default image leaves out.
+The hint referee is a setting too (``referee``): by default the tag referee on the same spaCy
+pipeline (Q48, Q56), and the fixed ``word`` policy with ``stub`` or a ``SpanModel`` given as is,
+so Pass 1 alone leaves its hints as before. Pass 1 alone always uses the ``word`` policy.
 
     python -m anonymizer.toy OUT --people people.example.yaml [--overlay people.overlay.example.yaml]
                              [--model en_core_web_trf]
@@ -50,10 +53,11 @@ from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, AuditScore, _covered, _occurrences, score
 from anonymizer.model import Pass2Unavailable, SpacyModel, SpanModel, StubModel
 from anonymizer.people import YamlPeopleDirectory
+from anonymizer.referee import FixedReferee, HintReferee, TagReferee
 from anonymizer.shiftlist import ShiftList
 
 __all__ = ["DEFAULT_MODEL", "MARKS_FILE", "ONCALL_DIR", "RECORDS_FILE", "SHIFTLIST_DIR", "ToyReport", "apply_marks",
-           "load_records", "load_model", "main", "report", "run"]
+           "load_records", "load_model", "load_referee", "main", "report", "run"]
 
 RECORDS_FILE = "source/raw_text/records.jsonl"
 SHIFTLIST_DIR = "source/shiftlist.example"
@@ -71,6 +75,16 @@ def load_model(model: Model) -> SpanModel:
     if not isinstance(model, str):
         return model
     return StubModel() if model == STUB else SpacyModel(model)
+
+
+def load_referee(referee: Optional[HintReferee], model: Model) -> HintReferee:
+    """``referee`` as is; by default the tag referee on the spaCy pipeline ``model`` names, and
+    the fixed ``word`` policy (leave every hint) for ``stub`` or a model given as is."""
+    if referee is not None:
+        return referee
+    if isinstance(model, str) and model != STUB:
+        return TagReferee(model)
+    return FixedReferee("word")
 
 
 def _label(model: SpanModel) -> str:
@@ -123,7 +137,7 @@ def apply_marks(audit_dir: os.PathLike | str, marks: os.PathLike | str) -> int:
 
 
 def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathLike | str],
-                model: SpanModel) -> Pass1Anonymizer:
+                model: SpanModel, referee: HintReferee) -> Pass1Anonymizer:
     _check_example(people)
     if overlay is not None:
         _check_example(overlay)
@@ -133,15 +147,16 @@ def _anonymizer(out: Path, people: os.PathLike | str, overlay: Optional[os.PathL
             raise FileNotFoundError(f"{EXAMPLE_ONCALL}: the tracked on-call example is missing; "
                                     f"put an on-call list in {out / ONCALL_DIR}")
         shutil.copytree(EXAMPLE_ONCALL, out / ONCALL_DIR)
-    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR), model)
+    return Pass1Anonymizer(directory, ShiftList.load(directory, out / SHIFTLIST_DIR, out / ONCALL_DIR), model, referee)
 
 
 def run(toy_set: os.PathLike | str, people: os.PathLike | str, overlay: Optional[os.PathLike | str] = None,
         *, n: int = 200, seed: int = 0, hint_cap: int = 50, force: bool = False,
-        model: Model = DEFAULT_MODEL) -> AuditScore:
-    """The audit of a toy set with Pass 2 ``model``: anonymize, sample and export, fill from the marks, score."""
+        model: Model = DEFAULT_MODEL, referee: Optional[HintReferee] = None) -> AuditScore:
+    """The audit of a toy set with Pass 2 ``model`` and ``referee`` (``load_referee``): anonymize,
+    sample and export, fill from the marks, score."""
     out = Path(toy_set)
-    anon = _anonymizer(out, people, overlay, load_model(model))
+    anon = _anonymizer(out, people, overlay, load_model(model), load_referee(referee, model))
     records = load_records(out / RECORDS_FILE)
     audit_dir = out / AUDIT_DIR
     if force:
@@ -252,15 +267,16 @@ def _measure(anon: Pass1Anonymizer, records: Sequence[RawRecord],
 
 
 def report(toy_set: os.PathLike | str, people: os.PathLike | str,
-           overlay: Optional[os.PathLike | str] = None, *, model: Model = DEFAULT_MODEL) -> ToyReport:
+           overlay: Optional[os.PathLike | str] = None, *, model: Model = DEFAULT_MODEL,
+           referee: Optional[HintReferee] = None) -> ToyReport:
     """Both passes, and Pass 1 alone, on every record of the toy set; nothing is written but the
     on-call copy."""
     out = Path(toy_set)
     pass2 = load_model(model)
     marks = _marks(out / MARKS_FILE)
     records = load_records(out / RECORDS_FILE)
-    both = _measure(_anonymizer(out, people, overlay, pass2), records, marks)
-    alone = _measure(_anonymizer(out, people, overlay, StubModel()), records, marks)
+    both = _measure(_anonymizer(out, people, overlay, pass2, load_referee(referee, model)), records, marks)
+    alone = _measure(_anonymizer(out, people, overlay, StubModel(), FixedReferee("word")), records, marks)
     return ToyReport(_label(pass2), len(records), both.held_back, both.replaced, both.found_by_model, both.hints,
                      both.marked, both.misses, both.false_positives, alone.hints, alone.misses,
                      alone.false_positives)
@@ -280,10 +296,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                    help=f"Pass 2: an installed spaCy pipeline, or {STUB} for Pass 1 alone (default {DEFAULT_MODEL})")
     args = p.parse_args(argv)
     model = load_model(args.model)
+    referee = load_referee(None, args.model)
     s = run(args.toy_set, args.people, args.overlay, n=args.n, seed=args.seed, hint_cap=args.hint_cap,
-            force=args.force, model=model)
+            force=args.force, model=model, referee=referee)
     print(s)
-    print(report(args.toy_set, args.people, args.overlay, model=model))
+    print(report(args.toy_set, args.people, args.overlay, model=model, referee=referee))
     return 0
 
 
