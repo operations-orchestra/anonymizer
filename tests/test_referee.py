@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from anonymizer.model import EndpointRefused, ModelLoadError
+from utils.llama import EndpointRefused, ModelLoadError
 from anonymizer.referee import (FixedReferee, HintReferee, LlamaReferee, RefereeError, TagReferee,
                                 mark_hint)
 from anonymizer.types import Span

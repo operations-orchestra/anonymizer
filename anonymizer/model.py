@@ -6,20 +6,14 @@ replacement (``replace.pass2``).
 """
 from __future__ import annotations
 
-import ipaddress
 import re
 import threading
-from typing import Any, Callable, Iterable, Optional, Protocol, Sequence, Union, runtime_checkable
-from urllib.parse import urlsplit
+from typing import Any, Callable, Iterable, Optional, Protocol, Sequence, runtime_checkable
+
+from utils.llama import ModelLoadError
 
 from .types import Pass1Result, Span
 from .wordlists import jargon_terms
-
-Network = Union[ipaddress.IPv4Network, ipaddress.IPv6Network]
-
-# Private networks accepted without an allowlist: RFC 1918. Loopback is checked separately.
-RFC1918: tuple[Network, ...] = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
-LOCAL_NAMES = frozenset({"localhost"})
 
 # The default spaCy pipeline of Pass 2 (Q53, superseding Q40's en_core_web_sm, which stays a setting).
 DEFAULT_PIPELINE = "en_core_web_trf"
@@ -29,10 +23,6 @@ class Pass2Unavailable(RuntimeError):
     """Pass 2 failed, timed out, or broke its contract. The record is held back (Q16):
     the caller must not forward it, since Pass 1 output alone never reaches the Record.
     The message names the failure only, never the record's text."""
-
-
-class EndpointRefused(ValueError):
-    """The Pass 2 endpoint is not on this machine or a private network: raw text must not go there."""
 
 
 @runtime_checkable
@@ -75,10 +65,6 @@ class CombinedModel:
         return [n for m in self.models for n in getattr(m, "missing", ())]
 
 
-class ModelLoadError(RuntimeError):
-    """The Pass 2 model did not load. Start-up stops (Q41): no record may be anonymized without it."""
-
-
 class SpacyModel:
     """Pass 2 with spaCy named-entity recognition (option D of the design vote, Q32).
 
@@ -110,66 +96,6 @@ class SpacyModel:
     def find(self, text: str, hints: Sequence[Span]) -> list[Span]:
         return [Span(e.start_char, e.end_char, e.text, "name", "model")
                 for e in self._nlp(text).ents if e.label_ == "PERSON" and e.text not in self.jargon]
-
-
-def _allowlist(allow: Iterable[str]) -> tuple[tuple[Network, ...], tuple[str, ...]]:
-    """Split the allowlist into networks and internal domain names, refusing over-broad entries."""
-    nets: list[Network] = []
-    domains: list[str] = []
-    for entry in allow:
-        try:
-            net = ipaddress.ip_network(entry, strict=False)
-        except ValueError:
-            domain = entry.strip().rstrip(".").lower()
-            if domain.count(".") < 2:
-                raise ValueError(f"allowlisted domain {entry!r} is too broad: give an internal host or subdomain "
-                                 "(at least three labels, e.g. gpu.cms.example.org)") from None
-            domains.append(domain)
-        else:
-            if net.is_global or net.prefixlen == 0:
-                raise ValueError(f"allowlisted network {entry!r} reaches the public internet")
-            nets.append(net)
-    return tuple(nets), tuple(domains)
-
-
-def _is_local_ip(ip: Union[ipaddress.IPv4Address, ipaddress.IPv6Address], nets: Sequence[Network]) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    if ip.is_loopback:
-        return True
-    return any(ip.version == n.version and ip in n for n in (*RFC1918, *nets))
-
-
-def check_endpoint(url: str, allow: Iterable[str] = ()) -> str:
-    """Return ``url`` if Pass 2 may send raw text there; raise ``EndpointRefused`` otherwise.
-
-    Accepted: ``localhost``, a loopback address, an RFC 1918 address, or a host on the
-    ``allow`` list. Each ``allow`` entry is a non-public network (``100.64.0.0/10``) or an
-    internal domain name, which admits itself and its subdomains. Host names are compared
-    as written: nothing is resolved, so the check needs no network and cannot be redirected
-    by DNS. The scheme must be ``http`` or ``https``.
-    """
-    nets, domains = _allowlist(allow)
-    try:
-        parts = urlsplit(url)
-        host = parts.hostname
-        parts.port  # raises on a malformed port
-    except ValueError:
-        host = None
-        parts = None
-    if parts is None or parts.scheme not in ("http", "https") or not host:
-        raise EndpointRefused("Pass 2 endpoint must be an http(s) URL with a host")
-    host = host.rstrip(".").lower()
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        ok = host in LOCAL_NAMES or any(host == d or host.endswith("." + d) for d in domains)
-    else:
-        ok = _is_local_ip(ip, nets)
-    if not ok:
-        raise EndpointRefused(f"Pass 2 endpoint host {host!r} is not loopback, RFC 1918 or allowlisted: "
-                              "raw text may go only to a model on this machine or the experiment's network")
-    return url
 
 
 class DeadlineExceeded(TimeoutError):

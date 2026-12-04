@@ -7,7 +7,8 @@ import importlib.util
 
 import pytest
 
-from anonymizer.model import ModelLoadError, SpacyModel, SpanModel
+from anonymizer.model import SpacyModel, SpanModel
+from utils.llama import ModelLoadError
 from anonymizer.types import Span
 
 

@@ -11,7 +11,8 @@ import json
 import pytest
 
 from anonymizer.finder import FINDER_GRAMMAR, FinderError, LlamaSpanModel, locate_names
-from anonymizer.model import EndpointRefused, SpanModel
+from anonymizer.model import SpanModel
+from utils.llama import EndpointRefused
 
 from test_referee import StubLlama
 

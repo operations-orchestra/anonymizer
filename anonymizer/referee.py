@@ -18,8 +18,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable, Literal, Optional, Protocol, runtime_checkable
 
-from .llama import LlamaClient, LlamaError
-from .model import DeadlineExceeded, ModelLoadError, Pass2Unavailable, call_with_deadline
+from utils.llama import LlamaClient, LlamaError, ModelLoadError
+
+from .model import DeadlineExceeded, Pass2Unavailable, call_with_deadline
 from .types import Span
 
 Verdict = Literal["person", "word"]
@@ -95,7 +96,7 @@ def mark_hint(text: str, hint: Span) -> str:
 class LlamaReferee:
     """Asks a local ``llama-server`` (OpenAI-compatible ``/v1/chat/completions``), one hint at a time.
 
-    The request goes through ``llama.LlamaClient``, shared with the LLM span finder: ``url`` must
+    The request goes through ``utils.llama.LlamaClient``, shared with the LLM span finder: ``url`` must
     pass ``check_endpoint(url, allow)``; answers are deterministic (temperature 0, ``seed``) and
     constrained by ``GRAMMAR``; Qwen3's thinking is off. ``model`` is only a label.
 

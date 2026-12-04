@@ -9,7 +9,8 @@ Q66); their ``llama-server`` is a stub on 127.0.0.1 here. Synthetic text only.
 import pytest
 
 from anonymizer.finder import LlamaSpanModel
-from anonymizer.model import CombinedModel, EndpointRefused, ModelLoadError, SpacyModel
+from anonymizer.model import CombinedModel, SpacyModel
+from utils.llama import EndpointRefused, ModelLoadError
 from anonymizer.referee import LlamaReferee, TagReferee
 from anonymizer.setups import SETUPS, Setup, load_setup
 from anonymizer.types import Span

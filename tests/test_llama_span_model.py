@@ -1,6 +1,6 @@
 """Step 23: ``LlamaSpanModel``, the LLM span finder on the same ``llama-server`` as the referee.
 
-Box 1: timeout, retry and health check shared with ``LlamaReferee`` (``anonymizer.llama``).
+Box 1: timeout, retry and health check shared with ``LlamaReferee`` (``utils.llama``).
 Box 2: the jargon (Q39) and digit filters apply. Box 3: output that breaks the contract holds the
 record back (Q16). Box 4: a returned name not found as written gets a case-insensitive second look
 (Q63). Tested against a stub ``llama-server`` on 127.0.0.1: nothing leaves the machine.
@@ -12,10 +12,10 @@ import time
 import pytest
 
 from anonymizer.finder import FinderError, LlamaSpanModel, locate_names
-from anonymizer.llama import LlamaClient, LlamaError
-from anonymizer.model import EndpointRefused, ModelLoadError, Pass2Unavailable, SpanModel, run_pass2
+from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.referee import LlamaReferee
 from anonymizer.types import Pass1Result
+from utils.llama import EndpointRefused, LlamaClient, LlamaError, ModelLoadError
 
 from test_referee import StubLlama
 
@@ -161,3 +161,11 @@ def test_the_model_finds_a_recased_name(llama):
     server = llama(answer='["Ingrid"]')
     spans = LlamaSpanModel(server.url, check=False).find("waiting for ingrid to reply", [])
     assert texts(spans) == [("ingrid", 12)]
+
+
+def test_the_client_and_the_endpoint_check_come_from_utils():
+    """Summarizer-text step 0 (Q14): one client in ``utils``, shared with the summarizer."""
+    import utils.llama
+    f = LlamaSpanModel("http://127.0.0.1:1", check=False)
+    assert type(f.client) is utils.llama.LlamaClient
+    assert EndpointRefused is utils.llama.EndpointRefused and ModelLoadError is utils.llama.ModelLoadError

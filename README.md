@@ -73,7 +73,7 @@ python3 -m venv ~/.venvs/orchestra
 ~/.venvs/orchestra/bin/pip install pytest pyyaml rapidfuzz "spacy>=3.7.6,<4"
 ~/.venvs/orchestra/bin/python -m spacy download en_core_web_sm
 ~/.venvs/orchestra/bin/python -m spacy download en_core_web_trf   # the default Pass 2 pipeline; pulls torch
-PYTHONPATH=.:../example-device ~/.venvs/orchestra/bin/python -m pytest -q tests
+PYTHONPATH=.:../utils:../example-device ~/.venvs/orchestra/bin/python -m pytest -q tests
 ```
 
 ### Option 3: Docker (the image runs the whole suite while it builds)
@@ -105,7 +105,7 @@ Expected result: every test passes, and one is skipped (below). On 3 December 20
 The `model` tests stay skipped unless you pass `--run-model`. They need no endpoint and no
 network: spaCy runs in-process. Raw text must never reach a hosted model (see `../CLAUDE.md`),
 so any Pass 2 model reached over the network, such as `llama-server`, must be **on this machine
-or a private network**: `anonymizer.model.check_endpoint` refuses every other host.
+or a private network**: `utils.llama.check_endpoint` refuses every other host.
 
 ### The toy experiment
 

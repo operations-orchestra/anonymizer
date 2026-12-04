@@ -16,7 +16,9 @@ from typing import Iterable, Optional, Sequence
 
 from ._yamlfile import DataFileError, YamlFile
 from .finder import LlamaSpanModel, _occurrences
-from .model import EndpointRefused, SpacyModel, SpanModel, StubModel, not_a_name
+from utils.llama import EndpointRefused
+
+from .model import SpacyModel, SpanModel, StubModel, not_a_name
 from .types import Span
 from .wordlists import jargon_terms
 

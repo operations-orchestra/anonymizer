@@ -33,9 +33,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional, Sequence
 
+from utils.llama import EndpointRefused
+
 from . import span_probe
 from ._yamlfile import DataFileError, YamlFile
-from .model import EndpointRefused
 from .referee import FixedReferee, HintReferee, LlamaReferee, TagReferee
 from .types import Span
 

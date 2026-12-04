@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 
 import anonymizer
-from anonymizer.model import (EndpointRefused, Pass2Unavailable, SpacyModel, SpanModel, StubModel, check_endpoint,
-                              run_pass2)
+from anonymizer.model import Pass2Unavailable, SpacyModel, SpanModel, StubModel, run_pass2
 from anonymizer.types import Pass1Result, Span
+from utils.llama import EndpointRefused, check_endpoint
 
 TEXT = "Called [HCAL DOC] about HBP02; Mark said fine."
 HINT = Span(31, 35, "Mark", "name", "common-word", (567890,))
