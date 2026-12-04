@@ -186,7 +186,7 @@ def test_the_audit_runs_with_the_model(toy_set, people):
 
 
 def test_the_model_is_a_spacy_pipeline_by_name(toy_set, people):
-    from anonymizer.model import ModelLoadError
+    from utils.llama import ModelLoadError
     with pytest.raises(ModelLoadError, match="no_such_pipeline"):
         toy.report(toy_set, *people, model="no_such_pipeline")
 

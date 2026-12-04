@@ -12,7 +12,7 @@ from anonymizer.model import SpacyModel, StubModel
 from anonymizer.probe import main
 from anonymizer.span_probe import (SpanProbeItem, parse_finder, run_span_probe, summarise_spans)
 
-from test_referee import StubLlama
+from utils.testing import StubLlama
 
 
 class Fixed:

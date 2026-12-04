@@ -7,7 +7,7 @@ gives offsets, so it cannot point at the wrong place. A name the text does not h
 and counted, never replaced: there is nothing to replace, and nothing of it can leak.
 
 ``LlamaSpanModel`` (step 23) is the finder Pass 2 uses: the timeout, retry and start-up health check
-are those of ``LlamaReferee``, through the shared ``llama.LlamaClient``.
+are those of ``LlamaReferee``, through the shared ``utils.llama.LlamaClient``.
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import json
 import re
 from typing import Iterable, Optional, Sequence
 
-from .llama import LlamaClient, LlamaError
-from .model import ModelLoadError
+from utils.llama import LlamaClient, LlamaError, ModelLoadError
+
 from .types import Span
 from .wordlists import jargon_terms
 
@@ -77,7 +77,7 @@ HEALTH_TEXT = "Asked Jane Doe about the plots."
 class LlamaSpanModel:
     """The LLM span finder (``SpanModel``): asks a local ``llama-server`` for the people in one text.
 
-    The request goes through ``llama.LlamaClient``, shared with ``LlamaReferee``: ``url`` must pass
+    The request goes through ``utils.llama.LlamaClient``, shared with ``LlamaReferee``: ``url`` must pass
     ``check_endpoint(url, allow)``; temperature 0, ``seed``, ``FINDER_GRAMMAR``, Qwen3's thinking
     off; each request waits ``timeout`` seconds and is tried ``retries`` more times. ``model`` is
     only a label. A span whose text is a ``jargon.txt`` entry, as written, is dropped (Q39), as in
