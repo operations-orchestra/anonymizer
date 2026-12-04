@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.model import StubModel

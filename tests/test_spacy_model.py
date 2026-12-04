@@ -112,7 +112,7 @@ def test_spans_fit_the_text_they_were_found_in(sm):
 from datetime import datetime                                     # noqa: E402
 from zoneinfo import ZoneInfo                                     # noqa: E402
 
-from adapters.base import RawRecord                               # noqa: E402
+from record import RawRecord                                      # noqa: E402
 
 from anonymizer.anonymizer import Pass1Anonymizer                 # noqa: E402
 from anonymizer.model import StubModel                            # noqa: E402

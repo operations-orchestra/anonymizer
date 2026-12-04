@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Sequence, Union
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.audit import AUDIT_DIR, SAMPLE_FILE, TEXT_PATH, AuditScore, _covered, _occurrences, score

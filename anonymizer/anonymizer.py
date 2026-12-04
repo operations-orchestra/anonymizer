@@ -22,9 +22,8 @@ import os
 from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
-from adapters.base import RawRecord
+from record import Anonymized, RawRecord
 
-from anonymizer import Anonymized
 from anonymizer import audit as _audit
 from anonymizer.audit import Traced, TracedString
 from anonymizer.matcher import match, role_token

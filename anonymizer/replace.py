@@ -33,7 +33,7 @@ import dataclasses
 from dataclasses import replace
 from typing import Any, Callable, Iterable, Mapping, NamedTuple, Optional
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.matcher import Matches, outside, possessive, role_token, shared_roles
 from anonymizer.normalise import normalise

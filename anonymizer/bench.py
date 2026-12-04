@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping, Optional
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.anonymizer import DEFAULT_PASS2_DEADLINE, Pass1Anonymizer, _Counts
 from anonymizer.audit import TEXT_PATH, TracedString, _covered, _occurrences
