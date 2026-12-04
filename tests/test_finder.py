@@ -14,7 +14,7 @@ from anonymizer.finder import FINDER_GRAMMAR, FinderError, LlamaSpanModel, locat
 from anonymizer.model import SpanModel
 from utils.llama import EndpointRefused
 
-from test_referee import StubLlama
+from utils.testing import StubLlama
 
 
 def texts(spans):

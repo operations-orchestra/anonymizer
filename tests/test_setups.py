@@ -15,7 +15,7 @@ from anonymizer.referee import LlamaReferee, TagReferee
 from anonymizer.setups import SETUPS, Setup, load_setup
 from anonymizer.types import Span
 
-from test_referee import StubLlama
+from utils.testing import StubLlama
 
 
 @pytest.fixture(scope="module")

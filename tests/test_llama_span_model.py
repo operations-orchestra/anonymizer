@@ -15,9 +15,9 @@ from anonymizer.finder import FinderError, LlamaSpanModel, locate_names
 from anonymizer.model import Pass2Unavailable, SpanModel, run_pass2
 from anonymizer.referee import LlamaReferee
 from anonymizer.types import Pass1Result
-from utils.llama import EndpointRefused, LlamaClient, LlamaError, ModelLoadError
+from utils.llama import EndpointRefused, LlamaClient, ModelLoadError
 
-from test_referee import StubLlama
+from utils.testing import StubLlama
 
 TEXT = "[Shift leader] and Smith checked HBP02."
 
@@ -50,14 +50,6 @@ def test_finder_and_referee_use_the_same_client():
     r = LlamaReferee("http://127.0.0.1:1", check=False)
     assert isinstance(f.client, LlamaClient) and isinstance(r.client, LlamaClient)
     assert (f.timeout, f.retries) == (r.timeout, r.retries) == (10.0, 1)
-
-
-def test_the_client_retries_once_then_raises(llama):
-    server = llama(fail_first=2, answer="x")
-    c = LlamaClient(server.url)
-    with pytest.raises(LlamaError):
-        c.chat([{"role": "user", "content": "hi"}], max_tokens=4)
-    assert len(server.requests) == 2
 
 
 def test_a_failed_call_is_retried_once(llama):

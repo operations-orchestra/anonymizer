@@ -9,7 +9,7 @@ import pytest
 from anonymizer.probe import DEFAULT_SET, load_probe_set, main, parse_referee, run_probe, summarise
 from anonymizer.referee import FixedReferee, LlamaReferee, RefereeError, TagReferee
 
-from test_referee import StubLlama
+from utils.testing import StubLlama
 
 
 @pytest.fixture(scope="module")
