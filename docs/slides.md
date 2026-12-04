@@ -252,7 +252,8 @@ crew:
 - <span class="ok">Done</span> **LLM span-finder probe (step 22).** Qwen3-8B 39/45 people, `trf` 40/45; they miss different people; 0.17 s per record on GPU, 0.36 s on CPU. On the examples: `trf` 61/64, Qwen3-8B 57/64, both finders 58/64
 - <span class="ok">Done</span> **Steps 23–26.** `LlamaSpanModel` and the `qwen`, `combined`, `combined-tags` setups; Pass 1's *Mark 1* and *victor*; a bigger referee probe set; the audit of `fields`
 - <span class="ok">Done</span> **Every setup measured (step 27).** Toy recall: `trf` 0.993, both finders 1.000; over-redaction 0 for `trf`, 0.018 with the Qwen finder
-- **To do:** choose a setup and set the targets with the team from an audit of real records (Q42, Q61); then tune the Qwen prompts on the `tune` half (`cc` read as a name). Still open: Qwen3-8B reads verbs as names (*Mark the run bad*); typos over the limit; rare LLM server stalls hold a record back
+- <span class="ok">Done</span> **Targets agreed (Q42):** recall ≥ 0.99 on about 400 marked names, over-redaction ≤ 0.03, held back ≤ 0.5 %
+- **To do:** audit real records against the targets and choose a setup (`trf` or `combined-tags` first, Q61); then tune the Qwen prompts on the `tune` half (`cc` read as a name). Still open: Qwen3-8B reads verbs as names (*Mark the run bad*); typos over the limit; rare LLM server stalls hold a record back
 
 ---
 
@@ -321,7 +322,7 @@ The author field is removed; its role is kept as `author_role`.
 | <span class="bad">✗</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `Jane Doe paged. Mark the run bad, said Mohammad.` (Jane, Mark on shift) | `[HCAL DOC] paged. Mark the run bad, said [person].` · Qwen referee: `[Tracker DOC] the run bad`, Mark read as the person | Pass 2 finds Mohammad (off shift); the tag referee keeps the verb, the Qwen referee does not |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | <span class="bad">✗</span> | `Straße ﬁx: Mo, then Li Hua Yu, then Pieter van der Berg; next, Jane.` | `Straße ﬁx: [DQM shifter/DCS shifter], then [DQM shifter], then [Shift leader]; next, [HCAL DOC].` · Qwen finder: `[person] ﬁx: …`, <span class="bad">Straße read as a name</span> | Offsets survive ß, ligatures, tokens of different lengths |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `HB occupancy fine.` | unchanged | Nothing to replace |
-| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `Asked Jane Doe.` / `Asked Mohammad.` | `Asked [HCAL DOC].` / `Asked [DQM shifter/DCS shifter].` | One role; several roles joined |
+| <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="bad">✗</span> | <span class="ok">✓</span> | `Asked Jane Doe.` / `Asked Mohammad.` | `Asked [HCAL DOC].` / `Asked [DQM shifter/DCS shifter].` | One role; several roles joined · both: held back in this run (a server stall) |
 | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | <span class="ok">✓</span> | `Asked Jane Doe.` (Jane not on shift) | `Asked [person].` | Known person, no role now |
 
 ---
@@ -512,19 +513,19 @@ Five input sets, each end to end through Pass 1 and each setup. Synthetic only.
 
 | Input set | P1 | `trf` | Qwen | both | both + tags |
 |---|:-:|:-:|:-:|:-:|:-:|
-| **Toy set**, recall (392 records) | 0.833 | 0.993 | 0.982 | **1.000** | **1.000** |
-| Toy set, over-redaction | 0.000 | **0.000** | 0.018 | 0.018 | 0.018 |
-| Slides, rows right (64) | 43 | **62** | 55 | 55 | 58 |
-| Hint probe, rows right (179) | 94 | 127 | **148** | 145 | 130 |
-| Span probe, rows right (60) | 19 | 54 | 55 | **57** | 56 |
-| ms per toy record (median) | 1 | **19** | 190 | 215 | 207 |
+| **Toy recall** (392 records) | 0.833 | 0.993 | 0.982 | **1.000** | **1.000** |
+| Toy over-redaction | 0 | **0** | 0.018 | 0.018 | 0.018 |
+| Slides, rows right (of 64) | 43 | **62** | 55 | 55 | 58 |
+| Hint probe, rows right (of 179) | 94 | 127 | **148** | 145 | 130 |
+| Span probe, rows right (of 60) | 19 | 54 | 55 | **57** | 56 |
+| Time per toy record (median) | 1 ms | **19 ms** | 190 ms | 215 ms | 207 ms |
 | Held back (of 1,004 inputs; two runs) | 0 | 0 | 0–1 | 1–6 | 1–2 |
 
 - **No setup wins everywhere.** The combined finders catch every toy name; `trf` alone over-redacts nothing and is ten times faster
 - **All toy over-redaction is the Qwen finder's**: `cc` before an e-mail token, `HCAL DOC`, `call`
 - **The Qwen referee is the better referee** (`HB` the detector 23/23 against 0/23); the tags keep *Will*/*Mark* used as words more often
 - 306 test-suite texts were also run: no labels, so they give the load (0.31 hints per text) and a Pass 1 regression check (76/76 pins)
-- Proposed for the team (Q42): recall ≥ 0.99 on an audit of about 400 marked names, over-redaction ≤ 0.03, held back ≤ 0.5 %. [Benchmark record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-benchmark.md)
+- **Targets (Q42), agreed 4 December 2026:** recall ≥ 0.99 shown on an audit of about 400 marked names, over-redaction ≤ 0.03, held back ≤ 0.5 %, ≤ 1 s per record. [Benchmark record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-benchmark.md)
 
 ---
 
@@ -559,7 +560,7 @@ People caught / words kept in each group of the probe set (GPU runs).
 | `Will`, `Mark`, `Turner` (12 / 6) | 12 / 3 | 12 / 0 | 11 / 0 | 11 / 4 |
 | `Mark 1 prototype` (0 / 1) | – / 0 | – / 0 | – / 0 | – / 0 |
 
-- <span class="bad">Not fixed</span>: sentence-start `Will` the modal and `Mark` the verb are read as the person by every model, as by Q48's tags; `Mark 1 prototype` too
+- <span class="bad">Not fixed</span>: sentence-start `Will` the modal and `Mark` the verb are read as the person by every model, as by Q48's tags. `Mark 1 prototype` too, but since step 24 Pass 1 keeps *Mark* before a number, so it never reaches a referee
 - Qwen3-8B's other misses: *the victor of the bet*, *the dean of physics*, *mark the run bad*. All are over-redaction, none a leak
 - Repeatable: two GPU runs of Qwen3-8B gave the same 68 verdicts; GPU and CPU differ in 1–2 verdicts for Gemma and Llama
 - Decided (L4): Qwen3-8B as referee for lowercase hints, `trf` PERSON-or-PROPN as the fallback; wired into Pass 2 in step 20. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-probe.md)
@@ -601,6 +602,34 @@ People caught per group (GPU). Every run number, channel, detector name and jarg
 - Decided for step 23: a **case-insensitive second look** for a name not found as written (Qwen → 41/45); a combined Qwen + `trf` finder, measured in step 27: 44/45 people
 - Decided (Q55): no global expert list, Q47 dropped: Qwen caught every lone family name in a sentence
 - Accepted: a login with a digit (`jdoe2`) is never found by Pass 2; logins should not appear in an entry. [Probe record](https://github.com/operations-orchestra/dev-log/blob/main/anonymizer/2026-12-03-llm-finder-probe.md)
+
+---
+
+<!-- _class: probe -->
+
+<style scoped>table { font-size: 15px; } td, th { padding: 1px 10px; } p { font-size: 16px; }</style>
+
+## Both probe sets end to end, per group (step 27)
+
+Rows right per group, Pass 1 then Pass 2, each candidate on shift so Pass 1 makes the hint (rows held back count as wrong). The step 19 and 22 slides around this one measured the referee or the finder alone.
+
+| Hint probe group (rows) | P1 | `trf` | Qwen | both | both + tags |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Lower-case names (50) | 24 | 41 | 42 | 40 | **44** |
+| `HB` (42) | 23 | 19 | **40** | 39 | 17 |
+| `Will`, `Mark`, `Turner` (36) | 19 | **26** | 21 | 21 | **26** |
+| Names that are words, next to a name, lower-case `will`/`mark` (42) | 22 | 35 | **40** | **40** | 38 |
+| `Mark 1 prototype`, two Victors (9) | 6 | **6** | 5 | 5 | 5 |
+| **Total (179)** | 94 | 127 | **148** | 145 | 130 |
+
+| Span probe group (rows) | P1 | `trf` | Qwen | both | both + tags |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Family names, nicknames, non-English names (22) | 0 | 20 | **22** | **22** | **22** |
+| Logins, field values, lower-case names (20) | 2 | 17 | 15 | **18** | **18** |
+| Run numbers, detectors, jargon, products (18) | 17 | 17 | **18** | 17 | 16 |
+| **Total (60)** | 19 | 54 | 55 | **57** | 56 |
+
+The Qwen referee wins on `HB` (the detector kept 23/23, the tags 0/23); the tags keep sentence-start `Will`/`Mark` used as words. Every finder still misses `jdoe2` (digit filter).
 
 ---
 
@@ -732,6 +761,6 @@ People caught per group (GPU). Every run number, channel, detector name and jarg
 | The tracker tripped. **Mark** the run bad. | `Mark` | <span class="bad">`[person]`</span> | <span class="ok">`Mark`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> |
 | **Turner** checked HBP02. | `[person]` | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> |
 | Asked **Turner** about the timing. | `[person]` | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> |
-| Tested the **Mark** 1 prototype in the lab. | `Mark` | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> |
+| Tested the **Mark** 1 prototype in the lab. (since step 24 no hint: kept by Pass 1) | `Mark` | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> | <span class="bad">`[person]`</span> |
 | **Victor** checked the plots and the Victor of the bet buys coffee. | `[person]` | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="ok">`[person]`</span> | <span class="bad">`Victor`</span> |
 | Victor checked the plots and the **Victor** of the bet buys coffee. | either | <span class="hint">`[person]`</span> | <span class="hint">`[person]`</span> | <span class="hint">`[person]`</span> | <span class="hint">`[person]`</span> | <span class="hint">`Victor`</span> |
