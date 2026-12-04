@@ -9,7 +9,8 @@ taken from ``on_shift(t_recorded)`` only (Q1, Q21).
 
 Counters (Q10): ``replaced`` counts the role tokens written, ``removed`` the ``[person]``,
 ``[email]`` and ``[phone]`` tokens (Q46), ``found_by_model`` the tokens Pass 2 wrote (finder and
-referee), and ``unresolved_hints`` the hints left in the text (the referee said ``word``). A Pass 2 failure raises
+referee), ``unresolved_hints`` the hints left in the text (the referee said ``word``), and ``hints``
+every hint Pass 1 made (step 27). A Pass 2 failure raises
 ``Pass2Unavailable`` and nothing is returned: the record is held back (Q16).
 """
 from __future__ import annotations
@@ -52,6 +53,7 @@ class _Counts:
     removed: int = 0
     found_by_model: int = 0
     unresolved_hints: int = 0
+    hints: int = 0
 
     def add(self, spans: Iterable[Span], roles: Roles, by_model: bool = False) -> None:
         for s in spans:
@@ -138,6 +140,7 @@ class Pass1Anonymizer:
                                                            self.pass2_deadline))
         counts.add(r1.replaced, roles)
         counts.add(applied, roles, by_model=True)
+        counts.hints += len(r1.hints)
         counts.unresolved_hints += sum(not any(s.start < h.end and h.start < s.end for s in applied)
                                        for h in r1.hints)
         spans = [(s.start, s.end) for s in r1.replaced] + [to_original(edits, s.start, s.end) for s in applied]
@@ -162,7 +165,7 @@ class Pass1Anonymizer:
         fields = rewrite_paths(record.fields, field)
         out = dataclasses.replace(stripped, text=text, fields=fields)
         anonymized = Anonymized(out, author_role, counts.replaced, counts.removed, counts.found_by_model)
-        return Traced(record, anonymized, replaced, counts.unresolved_hints, tuple(traced))
+        return Traced(record, anonymized, replaced, counts.unresolved_hints, tuple(traced), counts.hints)
 
     def anonymize(self, record: RawRecord) -> Anonymized:
         """Both passes on ``record``. Raises ``Pass2Unavailable`` when Pass 2 fails (Q16)."""

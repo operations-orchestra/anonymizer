@@ -54,6 +54,7 @@ class Traced:
     replaced: tuple[tuple[int, int], ...]   # stretches of raw.text replaced by either pass, [start, end)
     unresolved_hints: int                   # Pass 1 hints, in the text and fields, no Pass 2 span covers
     fields: tuple[TracedString, ...] = ()   # every string value in raw.fields, in traversal order
+    hints: int = 0                          # every Pass 1 hint, in the text and fields (step 27)
 
     @property
     def strings(self) -> tuple[TracedString, ...]:
