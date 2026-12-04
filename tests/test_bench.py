@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.bench import BENCH_SETUPS, BenchText, CountingReferee, bench_setup, run_text
 from anonymizer.model import StubModel

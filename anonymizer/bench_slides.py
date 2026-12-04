@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.bench import BenchText
 from anonymizer.people import Person, PeopleDirectory

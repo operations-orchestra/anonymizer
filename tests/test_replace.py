@@ -5,7 +5,7 @@ here. Roles are given as ``on_shift`` would return them. The word list is passed
 """
 import pytest
 
-from adapters.base import RawRecord
+from record import RawRecord
 
 from anonymizer.matcher import Matches, match
 from anonymizer.people import Person, YamlPeopleDirectory

@@ -8,9 +8,8 @@ from collections import Counter
 
 import pytest
 
-from adapters.base import RawRecord
+from record import Anonymized, RawRecord
 
-from anonymizer import Anonymized
 from anonymizer.audit import SAMPLE_FILE, AuditScore, Traced, TracedString, export, sample, score
 
 

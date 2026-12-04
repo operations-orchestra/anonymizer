@@ -7,6 +7,8 @@ import re
 import pytest
 
 import anonymizer
+import record
+import record.anonymized
 from anonymizer.types import KINDS, REASONS, Pass1Result, Span
 
 
@@ -102,7 +104,7 @@ def test_types_are_exported_from_the_package():
 
 def _field_notes() -> dict[str, str]:
     """The trailing comment of each Anonymized field: the note the example-device viewer shows."""
-    src = inspect.getsource(anonymizer)
+    src = inspect.getsource(record.anonymized)
     lines = src.splitlines()
     cls = next(n for n in ast.parse(src).body if isinstance(n, ast.ClassDef) and n.name == "Anonymized")
     return {st.target.id: lines[st.lineno - 1].split("#", 1)[1].strip()
@@ -117,7 +119,7 @@ def test_anonymized_counter_notes_follow_q10():
 
 
 def test_anonymized_docstring_names_the_tokens():
-    doc = inspect.getdoc(anonymizer.Anonymized)
+    doc = inspect.getdoc(record.Anonymized)
     for token in ("[<role>]", "[person]", "[email]"):
         assert token in doc
 

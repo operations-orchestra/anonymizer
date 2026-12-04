@@ -7,7 +7,7 @@ import anonymizer
 
 
 def test_package_imports():
-    assert anonymizer.Anonymized is not None
+    assert anonymizer.Anonymizer is not None
 
 
 def test_fixtures_dir_is_the_synthetic_folder(fixtures_dir):

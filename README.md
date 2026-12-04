@@ -34,13 +34,14 @@ The author field is removed and its role kept as `author_role`. The slides in
 
 ## Install and run the tests
 
-The anonymizer is one of several sibling repositories. Clone them side by side, because the
-tests import `adapters.base` from `example-device`:
+The anonymizer is one of several sibling repositories. Clone them side by side, because it
+imports `RawRecord` and `Anonymized` from `record`, and its tests run from `example-device`:
 
 ```
 operations-orchestra/
 ├── anonymizer/        ← this repository
-├── example-device/    ← holds the pixi environment and adapters/
+├── example-device/    ← holds the pixi environment
+├── record/            ← RawRecord, Anonymized
 ├── aggregator/  orchestrator/  sparsifier/  summarizer/  utils/
 ```
 
@@ -73,7 +74,7 @@ python3 -m venv ~/.venvs/orchestra
 ~/.venvs/orchestra/bin/pip install pytest pyyaml rapidfuzz "spacy>=3.7.6,<4"
 ~/.venvs/orchestra/bin/python -m spacy download en_core_web_sm
 ~/.venvs/orchestra/bin/python -m spacy download en_core_web_trf   # the default Pass 2 pipeline; pulls torch
-PYTHONPATH=.:../utils:../example-device ~/.venvs/orchestra/bin/python -m pytest -q tests
+PYTHONPATH=.:../record:../utils:../example-device ~/.venvs/orchestra/bin/python -m pytest -q tests
 ```
 
 ### Option 3: Docker (the image runs the whole suite while it builds)

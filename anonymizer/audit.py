@@ -23,9 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator, Optional, Sequence
 
-from adapters.base import RawRecord
+from record import Anonymized, RawRecord
 
-from anonymizer import Anonymized
 
 __all__ = ["AUDIT_DIR", "SAMPLE_FILE", "TEXT_PATH", "AuditScore", "Traced", "TracedString", "export",
            "sample", "score"]

@@ -8,9 +8,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from adapters.base import RawRecord
+from record import Anonymized, RawRecord
 
-import anonymizer
 from anonymizer.anonymizer import Pass1Anonymizer
 from anonymizer.referee import FixedReferee
 from anonymizer.matcher import Matches
@@ -85,8 +84,8 @@ def test_a_phone_token_is_counted_as_removed(directory, shifts):
 
 
 def test_the_anonymized_notes_name_the_phone_token():
-    assert "[phone]" in inspect.getdoc(anonymizer.Anonymized)
-    src = inspect.getsource(anonymizer.Anonymized)
+    assert "[phone]" in inspect.getdoc(Anonymized)
+    src = inspect.getsource(Anonymized)
     removed = next(line for line in src.splitlines() if line.strip().startswith("removed:"))
     assert "[phone]" in removed
 
